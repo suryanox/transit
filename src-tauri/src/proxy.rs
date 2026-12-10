@@ -41,6 +41,42 @@ fn record_header(headers: &mut HashMap<String, HeaderLog>, name: &str, value: &[
     };
 }
 
+/// A client that hands redirects back to the caller instead of following them.
+fn upstream_client() -> reqwest::Result<Client> {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+}
+
+/// Works out what `Location` the client should receive. The second value is set
+/// when the redirect stays on this proxy.
+fn redirect_location(base: &Url, requested: &Url, location: &str) -> Option<(String, Option<String>)> {
+    let resolved = requested.join(location).ok()?;
+    let base_path = base.path().trim_end_matches('/');
+    let rest = resolved
+        .path()
+        .strip_prefix(base_path)
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+
+    match rest {
+        Some(rest) if resolved.origin() == base.origin() => {
+            let mut local = format!("/{}", rest.trim_start_matches('/'));
+            if let Some(query) = resolved.query() {
+                local = format!("{local}?{query}");
+            }
+            let header = match resolved.fragment() {
+                Some(fragment) => format!("{local}#{fragment}"),
+                None => local.clone(),
+            };
+            Some((header, Some(local)))
+        }
+        // Outside the proxied destination. Send an absolute URL so that a relative
+        // `Location` is not resolved against the proxy by mistake.
+        _ => Some((resolved.to_string(), None)),
+    }
+}
+
 fn target_url(base: &Url, request: &HttpRequest) -> Result<Url, url::ParseError> {
     let base_path = base.path().trim_end_matches('/');
     let request_path = request.uri().path().trim_start_matches('/');
@@ -98,7 +134,7 @@ async fn proxy_handler(
 
     let request_method = reqwest::Method::from_bytes(req.method().as_str().as_bytes())
         .unwrap_or(reqwest::Method::GET);
-    let mut req_builder = state.client.request(request_method, target_url);
+    let mut req_builder = state.client.request(request_method, target_url.clone());
 
     for (key, value) in req.headers() {
         if key.as_str() != "host" && key.as_str() != "connection" {
@@ -138,6 +174,20 @@ async fn proxy_handler(
         record_header(&mut response_headers, key, value);
     }
 
+    let redirect = matches!(response_status, 301 | 302 | 303 | 307 | 308)
+        .then(|| {
+            upstream_headers
+                .iter()
+                .find(|(key, _)| key == "location")
+                .and_then(|(_, value)| std::str::from_utf8(value).ok())
+                .and_then(|location| redirect_location(&base, &target_url, location))
+        })
+        .flatten();
+    let (client_location, redirect_to) = match redirect {
+        Some((location, redirect_to)) => (Some(location), redirect_to),
+        None => (None, None),
+    };
+
     let log = RequestLog {
         id: Uuid::new_v4().to_string(),
         endpoint_id: state.endpoint.id.clone(),
@@ -151,6 +201,7 @@ async fn proxy_handler(
         response_headers,
         response_body: response_body.as_deref().map(body_for_log),
         duration_ms,
+        redirect_to,
     };
 
     if let Some(logs) = state.app_state.logs.write().get_mut(&state.endpoint.id) {
@@ -169,7 +220,14 @@ async fn proxy_handler(
         let lower = key.to_lowercase();
         if lower != "transfer-encoding" && lower != "content-length" && lower != "content-encoding"
         {
-            http_response.append_header((key.as_str(), value.as_slice()));
+            match &client_location {
+                Some(location) if lower == "location" => {
+                    http_response.append_header((key.as_str(), location.as_str()));
+                }
+                _ => {
+                    http_response.append_header((key.as_str(), value.as_slice()));
+                }
+            }
         }
     }
 
@@ -188,10 +246,7 @@ pub async fn start_proxy_server(
     let endpoint_id = endpoint.id.clone();
 
     let proxy_state = web::Data::new(ProxyState {
-        client: Client::builder()
-            .timeout(std::time::Duration::from_secs(60))
-            .build()
-            .map_err(io::Error::other)?,
+        client: upstream_client().map_err(io::Error::other)?,
         endpoint,
         app_state: app_state.clone(),
         app_handle,
@@ -398,6 +453,76 @@ mod tests {
             let many = |a: &str, b: &str| HeaderLog::Many(vec![a.into(), b.into()]);
             assert_eq!(log.request_headers["x-tag"], many("one", "two"));
             assert_eq!(log.response_headers["set-cookie"], many("a=1", "b=2"));
+        }
+
+        upstream_handle.stop(false).await;
+    }
+
+    #[test]
+    fn rewrites_redirects_to_stay_on_the_proxy() {
+        let base = Url::parse("https://example.com/api").unwrap();
+        let requested = Url::parse("https://example.com/api/old").unwrap();
+        let check = |location| redirect_location(&base, &requested, location).unwrap();
+        let local = |path: &str| (path.to_string(), Some(path.to_string()));
+        let external = |url: &str| (url.to_string(), None);
+
+        assert_eq!(check("https://example.com/api/new?x=1"), local("/new?x=1"));
+        assert_eq!(check("/api/new"), local("/new"));
+        assert_eq!(check("new"), local("/new"));
+        assert_eq!(check("/apiary"), external("https://example.com/apiary"));
+        assert_eq!(check("https://other.test/api/new"), external("https://other.test/api/new"));
+    }
+
+    #[actix_rt::test]
+    #[ignore = "requires a loopback listener; run in CI or a normal developer environment"]
+    async fn returns_redirects_to_the_client_without_following_them() {
+        let upstream_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_port = upstream_listener.local_addr().unwrap().port();
+        let upstream_server = HttpServer::new(|| {
+            App::new().default_service(web::route().to(|| async {
+                HttpResponse::Found()
+                    .append_header(("location", "/api/new"))
+                    .finish()
+            }))
+        })
+        .listen(upstream_listener)
+        .unwrap()
+        .run();
+        let upstream_handle = upstream_server.handle();
+        actix_rt::spawn(upstream_server);
+
+        let app_state = Arc::new(AppState::new());
+        app_state
+            .logs
+            .write()
+            .insert("test-endpoint".to_string(), Vec::new());
+        let proxy_state = web::Data::new(ProxyState {
+            client: upstream_client().unwrap(),
+            endpoint: endpoint(format!("http://127.0.0.1:{upstream_port}/api")),
+            app_state: app_state.clone(),
+            app_handle: None,
+        });
+        let app = aw_test::init_service(
+            App::new()
+                .app_data(proxy_state)
+                .default_service(web::route().to(proxy_handler)),
+        )
+        .await;
+
+        let request = aw_test::TestRequest::get().uri("/old").to_request();
+        let response = aw_test::call_service(&app, request).await;
+
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(response.headers().get("location").unwrap(), "/new");
+        {
+            let logs = app_state.logs.read();
+            let log = &logs["test-endpoint"][0];
+            assert_eq!(logs["test-endpoint"].len(), 1);
+            assert_eq!(log.redirect_to.as_deref(), Some("/new"));
+            assert_eq!(
+                log.response_headers["location"],
+                HeaderLog::One("/api/new".into())
+            );
         }
 
         upstream_handle.stop(false).await;

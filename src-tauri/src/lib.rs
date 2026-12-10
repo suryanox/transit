@@ -39,6 +39,8 @@ pub struct RequestLog {
     pub response_headers: HashMap<String, HeaderLog>,
     pub response_body: Option<String>,
     pub duration_ms: u64,
+    /// For a redirect that stays on this proxy, the path the client should request next.
+    pub redirect_to: Option<String>,
 }
 
 pub struct AppState {
