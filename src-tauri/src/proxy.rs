@@ -11,7 +11,7 @@ use tauri::Emitter;
 use url::Url;
 use uuid::Uuid;
 
-use crate::{AppState, ProxyEndpoint, RequestLog};
+use crate::{AppState, HeaderLog, ProxyEndpoint, RequestLog};
 
 struct ProxyState {
     client: Client,
@@ -25,6 +25,20 @@ fn body_for_log(body: &[u8]) -> String {
         Ok(text) => text.to_string(),
         Err(_) => format!("base64:{}", BASE64.encode(body)),
     }
+}
+
+fn record_header(headers: &mut HashMap<String, HeaderLog>, name: &str, value: &[u8]) {
+    let value = String::from_utf8_lossy(value).into_owned();
+    match headers.remove(name) {
+        None => headers.insert(name.to_string(), HeaderLog::One(value)),
+        Some(HeaderLog::One(first)) => {
+            headers.insert(name.to_string(), HeaderLog::Many(vec![first, value]))
+        }
+        Some(HeaderLog::Many(mut values)) => {
+            values.push(value);
+            headers.insert(name.to_string(), HeaderLog::Many(values))
+        }
+    };
 }
 
 fn target_url(base: &Url, request: &HttpRequest) -> Result<Url, url::ParseError> {
@@ -57,11 +71,9 @@ async fn proxy_handler(
         .map(|pq| pq.as_str())
         .unwrap_or("/");
 
-    let mut request_headers: HashMap<String, String> = HashMap::new();
+    let mut request_headers = HashMap::new();
     for (key, value) in req.headers() {
-        if let Ok(v) = value.to_str() {
-            request_headers.insert(key.to_string(), v.to_string());
-        }
+        record_header(&mut request_headers, key.as_str(), value.as_bytes());
     }
 
     let query_params: HashMap<String, String> = req
@@ -88,9 +100,9 @@ async fn proxy_handler(
         .unwrap_or(reqwest::Method::GET);
     let mut req_builder = state.client.request(request_method, target_url);
 
-    for (key, value) in &request_headers {
-        if key.to_lowercase() != "host" && key.to_lowercase() != "connection" {
-            req_builder = req_builder.header(key.as_str(), value.as_str());
+    for (key, value) in req.headers() {
+        if key.as_str() != "host" && key.as_str() != "connection" {
+            req_builder = req_builder.header(key.as_str(), value.as_bytes());
         }
     }
 
@@ -98,21 +110,19 @@ async fn proxy_handler(
         req_builder = req_builder.body(body.clone());
     }
 
-    let (response_status, response_headers, response_body) = match req_builder.send().await {
+    let (response_status, upstream_headers, response_body) = match req_builder.send().await {
         Ok(resp) => {
             let status = resp.status().as_u16();
-            let mut headers: HashMap<String, String> = HashMap::new();
-            for (key, value) in resp.headers() {
-                if let Ok(v) = value.to_str() {
-                    headers.insert(key.to_string(), v.to_string());
-                }
-            }
+            let headers: Vec<(String, Vec<u8>)> = resp
+                .headers()
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.as_bytes().to_vec()))
+                .collect();
             let body = resp.bytes().await.ok().map(|bytes| bytes.to_vec());
             (status, headers, body)
         }
         Err(e) => {
-            let mut headers = HashMap::new();
-            headers.insert("x-proxy-error".to_string(), e.to_string());
+            let headers = vec![("x-proxy-error".to_string(), e.to_string().into_bytes())];
             (
                 502,
                 headers,
@@ -122,6 +132,11 @@ async fn proxy_handler(
     };
 
     let duration_ms = start.elapsed().as_millis() as u64;
+
+    let mut response_headers = HashMap::new();
+    for (key, value) in &upstream_headers {
+        record_header(&mut response_headers, key, value);
+    }
 
     let log = RequestLog {
         id: Uuid::new_v4().to_string(),
@@ -133,7 +148,7 @@ async fn proxy_handler(
         request_body,
         query_params,
         response_status,
-        response_headers: response_headers.clone(),
+        response_headers,
         response_body: response_body.as_deref().map(body_for_log),
         duration_ms,
     };
@@ -150,11 +165,11 @@ async fn proxy_handler(
             .unwrap_or(actix_web::http::StatusCode::OK),
     );
 
-    for (key, value) in &response_headers {
+    for (key, value) in &upstream_headers {
         let lower = key.to_lowercase();
         if lower != "transfer-encoding" && lower != "content-length" && lower != "content-encoding"
         {
-            http_response.insert_header((key.as_str(), value.as_str()));
+            http_response.append_header((key.as_str(), value.as_slice()));
         }
     }
 
@@ -323,6 +338,66 @@ mod tests {
             );
             assert_eq!(log.request_body.as_deref(), Some("base64:AP8KFA=="));
             assert_eq!(log.response_body.as_deref(), Some("base64:AAEC/w=="));
+        }
+
+        upstream_handle.stop(false).await;
+    }
+
+    #[actix_rt::test]
+    #[ignore = "requires a loopback listener; run in CI or a normal developer environment"]
+    async fn keeps_repeated_headers_in_both_directions() {
+        let upstream_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_port = upstream_listener.local_addr().unwrap().port();
+        let upstream_server = HttpServer::new(|| {
+            App::new().default_service(web::route().to(|req: HttpRequest| async move {
+                let seen = req.headers().get_all("x-tag").count();
+                HttpResponse::Ok()
+                    .append_header(("set-cookie", "a=1"))
+                    .append_header(("set-cookie", "b=2"))
+                    .append_header(("x-seen-tags", seen.to_string()))
+                    .finish()
+            }))
+        })
+        .listen(upstream_listener)
+        .unwrap()
+        .run();
+        let upstream_handle = upstream_server.handle();
+        actix_rt::spawn(upstream_server);
+
+        let app_state = Arc::new(AppState::new());
+        app_state
+            .logs
+            .write()
+            .insert("test-endpoint".to_string(), Vec::new());
+        let proxy_state = web::Data::new(ProxyState {
+            client: Client::builder().build().unwrap(),
+            endpoint: endpoint(format!("http://127.0.0.1:{upstream_port}")),
+            app_state: app_state.clone(),
+            app_handle: None,
+        });
+        let app = aw_test::init_service(
+            App::new()
+                .app_data(proxy_state)
+                .default_service(web::route().to(proxy_handler)),
+        )
+        .await;
+
+        let request = aw_test::TestRequest::get()
+            .append_header(("x-tag", "one"))
+            .append_header(("x-tag", "two"))
+            .to_request();
+        let response = aw_test::call_service(&app, request).await;
+
+        assert_eq!(response.headers().get("x-seen-tags").unwrap(), "2");
+        let cookies: Vec<_> = response.headers().get_all("set-cookie").collect();
+        assert_eq!(cookies, ["a=1", "b=2"]);
+
+        {
+            let logs = app_state.logs.read();
+            let log = &logs["test-endpoint"][0];
+            let many = |a: &str, b: &str| HeaderLog::Many(vec![a.into(), b.into()]);
+            assert_eq!(log.request_headers["x-tag"], many("one", "two"));
+            assert_eq!(log.response_headers["set-cookie"], many("a=1", "b=2"));
         }
 
         upstream_handle.stop(false).await;

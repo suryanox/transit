@@ -17,6 +17,14 @@ pub struct ProxyEndpoint {
     pub created_at: String,
 }
 
+/// A header sent once is a string; a repeated header keeps every value in order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum HeaderLog {
+    One(String),
+    Many(Vec<String>),
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RequestLog {
     pub id: String,
@@ -24,11 +32,11 @@ pub struct RequestLog {
     pub timestamp: String,
     pub method: String,
     pub path: String,
-    pub request_headers: HashMap<String, String>,
+    pub request_headers: HashMap<String, HeaderLog>,
     pub request_body: Option<String>,
     pub query_params: HashMap<String, String>,
     pub response_status: u16,
-    pub response_headers: HashMap<String, String>,
+    pub response_headers: HashMap<String, HeaderLog>,
     pub response_body: Option<String>,
     pub duration_ms: u64,
 }
