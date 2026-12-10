@@ -77,7 +77,11 @@ fn is_websocket(request: &HttpRequest) -> bool {
 
 /// Works out what `Location` the client should receive. The second value is set
 /// when the redirect stays on this proxy.
-fn redirect_location(base: &Url, requested: &Url, location: &str) -> Option<(String, Option<String>)> {
+fn redirect_location(
+    base: &Url,
+    requested: &Url,
+    location: &str,
+) -> Option<(String, Option<String>)> {
     let resolved = requested.join(location).ok()?;
     let base_path = base.path().trim_end_matches('/');
     let rest = resolved
@@ -274,8 +278,7 @@ async fn proxy_handler(
         if switching && (lower == "connection" || lower == "upgrade") {
             continue;
         }
-        if lower != "transfer-encoding" && lower != "content-length" && lower != "content-encoding"
-        {
+        if lower != "transfer-encoding" && lower != "content-length" {
             match &client_location {
                 Some(location) if lower == "location" => {
                     http_response.append_header((key.as_str(), location.as_str()));
@@ -535,7 +538,10 @@ mod tests {
         assert_eq!(check("/api/new"), local("/new"));
         assert_eq!(check("new"), local("/new"));
         assert_eq!(check("/apiary"), external("https://example.com/apiary"));
-        assert_eq!(check("https://other.test/api/new"), external("https://other.test/api/new"));
+        assert_eq!(
+            check("https://other.test/api/new"),
+            external("https://other.test/api/new")
+        );
     }
 
     #[actix_rt::test]
@@ -589,6 +595,64 @@ mod tests {
                 HeaderLog::One("/api/new".into())
             );
         }
+
+        upstream_handle.stop(false).await;
+    }
+
+    #[actix_rt::test]
+    #[ignore = "requires a loopback listener; run in CI or a normal developer environment"]
+    async fn keeps_content_encoding_only_when_the_body_is_still_encoded() {
+        // "hello" as a zstd frame.
+        const ZSTD: &[u8] = b"\x28\xb5\x2f\xfd\x20\x05\x29\x00\x00hello";
+        let upstream_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_port = upstream_listener.local_addr().unwrap().port();
+        let upstream_server = HttpServer::new(|| {
+            App::new().default_service(web::route().to(|req: HttpRequest| async move {
+                let (encoding, body) = match req.path() {
+                    "/zstd" => ("zstd", ZSTD),
+                    _ => ("compress", &b"still encoded"[..]),
+                };
+                HttpResponse::Ok()
+                    .append_header(("content-encoding", encoding))
+                    .body(body)
+            }))
+        })
+        .listen(upstream_listener)
+        .unwrap()
+        .run();
+        let upstream_handle = upstream_server.handle();
+        actix_rt::spawn(upstream_server);
+
+        let proxy_state = web::Data::new(ProxyState {
+            client: upstream_client().unwrap(),
+            endpoint: endpoint(format!("http://127.0.0.1:{upstream_port}")),
+            app_state: Arc::new(AppState::new()),
+            app_handle: None,
+        });
+        let app = aw_test::init_service(
+            App::new()
+                .app_data(proxy_state)
+                .default_service(web::route().to(proxy_handler)),
+        )
+        .await;
+
+        // Decoded by the proxy, so the header must go.
+        let request = aw_test::TestRequest::get()
+            .uri("/zstd")
+            .insert_header(("accept-encoding", "zstd"))
+            .to_request();
+        let response = aw_test::call_service(&app, request).await;
+        assert!(response.headers().get("content-encoding").is_none());
+        assert_eq!(aw_test::read_body(response).await, "hello");
+
+        // Not decodable by the proxy, so the client needs the header.
+        let request = aw_test::TestRequest::get().uri("/other").to_request();
+        let response = aw_test::call_service(&app, request).await;
+        assert_eq!(
+            response.headers().get("content-encoding").unwrap(),
+            "compress"
+        );
+        assert_eq!(aw_test::read_body(response).await, "still encoded");
 
         upstream_handle.stop(false).await;
     }

@@ -61,10 +61,15 @@ impl Recorder {
     fn push(&mut self, chunk: &[u8]) {
         self.received += chunk.len() as u64;
         let room = CAPTURE_LIMIT - self.captured.len();
-        self.captured.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        self.captured
+            .extend_from_slice(&chunk[..chunk.len().min(room)]);
         self.log.response_truncated |= chunk.len() > room;
 
-        if self.live && self.last_update.elapsed() >= LIVE_UPDATE_EVERY {
+        // Small streams update on every event, so a quiet stream never hides its last one.
+        // Larger ones are throttled to limit copying.
+        let due =
+            self.captured.len() <= 64 * 1024 || self.last_update.elapsed() >= LIVE_UPDATE_EVERY;
+        if self.live && due {
             self.publish();
         }
     }
@@ -139,26 +144,29 @@ pub fn forward_body(
         .is_some_and(|value| value.starts_with("text/event-stream"));
 
     let chunks = Box::pin(upstream.bytes_stream());
-    let body = stream::unfold((chunks, recorder), |(mut chunks, mut recorder)| async move {
-        match chunks.next().await {
-            Some(Ok(chunk)) => {
-                recorder.push(&chunk);
-                if recorder.expected == Some(recorder.received) {
-                    recorder.finish();
+    let body = stream::unfold(
+        (chunks, recorder),
+        |(mut chunks, mut recorder)| async move {
+            match chunks.next().await {
+                Some(Ok(chunk)) => {
+                    recorder.push(&chunk);
+                    if recorder.expected == Some(recorder.received) {
+                        recorder.finish();
+                    }
+                    Some((Ok(chunk), (chunks, recorder)))
                 }
-                Some((Ok(chunk), (chunks, recorder)))
+                Some(Err(error)) => {
+                    recorder.log.response_truncated = true;
+                    recorder.finish();
+                    Some((Err(error), (chunks, recorder)))
+                }
+                None => {
+                    recorder.finish();
+                    None
+                }
             }
-            Some(Err(error)) => {
-                recorder.log.response_truncated = true;
-                recorder.finish();
-                Some((Err(error), (chunks, recorder)))
-            }
-            None => {
-                recorder.finish();
-                None
-            }
-        }
-    });
+        },
+    );
 
     match length {
         Some(length) => response.body(SizedStream::new(length, body)),
@@ -206,10 +214,7 @@ pub async fn tunnel(
 }
 
 /// Holds the recorder for as long as the stream lives.
-fn keep_alive_with<S: Stream + Unpin>(
-    inner: S,
-    recorder: Recorder,
-) -> impl Stream<Item = S::Item> {
+fn keep_alive_with<S: Stream + Unpin>(inner: S, recorder: Recorder) -> impl Stream<Item = S::Item> {
     stream::unfold((inner, recorder), |(mut inner, recorder)| async move {
         inner.next().await.map(|item| (item, (inner, recorder)))
     })
