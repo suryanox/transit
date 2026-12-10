@@ -8,6 +8,7 @@ use std::thread;
 use uuid::Uuid;
 
 mod proxy;
+mod stream;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ProxyEndpoint {
@@ -41,6 +42,10 @@ pub struct RequestLog {
     pub duration_ms: u64,
     /// For a redirect that stays on this proxy, the path the client should request next.
     pub redirect_to: Option<String>,
+    /// The response is still streaming, or the WebSocket is still open.
+    pub in_progress: bool,
+    /// The logged body is incomplete. The client may still have received all of it.
+    pub response_truncated: bool,
 }
 
 pub struct AppState {

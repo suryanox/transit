@@ -4725,6 +4725,7 @@ dependencies = [
  "actix-web",
  "base64 0.22.1",
  "chrono",
+ "futures-util",
  "parking_lot",
  "reqwest",
  "serde",
@@ -4732,6 +4733,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tokio",
  "url",
  "uuid",
 ]

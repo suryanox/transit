@@ -4,14 +4,17 @@ use reqwest::Client;
 use std::collections::HashMap;
 use std::io;
 use std::net::TcpListener;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::AppHandle;
-use tauri::Emitter;
 use url::Url;
 use uuid::Uuid;
 
+use crate::stream::{self, Recorder};
 use crate::{AppState, HeaderLog, ProxyEndpoint, RequestLog};
+
+const REQUEST_BODY_LIMIT: usize = 256 * 1024;
+const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(60);
 
 struct ProxyState {
     client: Client,
@@ -20,7 +23,7 @@ struct ProxyState {
     app_handle: Option<AppHandle>,
 }
 
-fn body_for_log(body: &[u8]) -> String {
+pub(crate) fn body_for_log(body: &[u8]) -> String {
     match std::str::from_utf8(body) {
         Ok(text) => text.to_string(),
         Err(_) => format!("base64:{}", BASE64.encode(body)),
@@ -42,11 +45,34 @@ fn record_header(headers: &mut HashMap<String, HeaderLog>, name: &str, value: &[
 }
 
 /// A client that hands redirects back to the caller instead of following them.
-fn upstream_client() -> reqwest::Result<Client> {
+/// There is no overall timeout, so long downloads and event streams stay open.
+fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
+        .connect_timeout(Duration::from_secs(10))
+}
+
+fn upstream_client() -> reqwest::Result<Client> {
+    client_builder().build()
+}
+
+/// WebSocket upgrades only work over HTTP/1.1.
+fn websocket_client() -> &'static Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        client_builder()
+            .http1_only()
+            .build()
+            .expect("could not create the WebSocket client")
+    })
+}
+
+fn is_websocket(request: &HttpRequest) -> bool {
+    request
+        .headers()
+        .get("upgrade")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
 }
 
 /// Works out what `Location` the client should receive. The second value is set
@@ -96,10 +122,21 @@ fn target_url(base: &Url, request: &HttpRequest) -> Result<Url, url::ParseError>
 
 async fn proxy_handler(
     req: HttpRequest,
-    body: web::Bytes,
+    payload: web::Payload,
     state: web::Data<ProxyState>,
 ) -> HttpResponse {
     let start = Instant::now();
+    let websocket = is_websocket(&req);
+    // A WebSocket keeps its payload open. Everything else is read up front.
+    let (body, client_stream) = if websocket {
+        (web::Bytes::new(), Some(payload))
+    } else {
+        match payload.to_bytes_limited(REQUEST_BODY_LIMIT).await {
+            Ok(Ok(body)) => (body, None),
+            Ok(Err(_)) => return HttpResponse::BadRequest().body("Could not read request body"),
+            Err(_) => return HttpResponse::PayloadTooLarge().finish(),
+        }
+    };
     let method_name = req.method().to_string();
     let path = req
         .uri()
@@ -134,7 +171,15 @@ async fn proxy_handler(
 
     let request_method = reqwest::Method::from_bytes(req.method().as_str().as_bytes())
         .unwrap_or(reqwest::Method::GET);
-    let mut req_builder = state.client.request(request_method, target_url.clone());
+    let client = if websocket {
+        websocket_client()
+    } else {
+        &state.client
+    };
+    let mut req_builder = client.request(request_method, target_url.clone());
+    if websocket {
+        req_builder = req_builder.header("connection", "upgrade");
+    }
 
     for (key, value) in req.headers() {
         if key.as_str() != "host" && key.as_str() != "connection" {
@@ -146,7 +191,12 @@ async fn proxy_handler(
         req_builder = req_builder.body(body.clone());
     }
 
-    let (response_status, upstream_headers, response_body) = match req_builder.send().await {
+    // Only the wait for response headers is limited, not the body that follows.
+    let sent = actix_rt::time::timeout(RESPONSE_HEADER_TIMEOUT, req_builder.send()).await;
+    let (response_status, upstream_headers, upstream) = match sent
+        .map_err(|_| "Timed out waiting for the response".to_string())
+        .and_then(|result| result.map_err(|e| e.to_string()))
+    {
         Ok(resp) => {
             let status = resp.status().as_u16();
             let headers: Vec<(String, Vec<u8>)> = resp
@@ -154,16 +204,12 @@ async fn proxy_handler(
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.as_bytes().to_vec()))
                 .collect();
-            let body = resp.bytes().await.ok().map(|bytes| bytes.to_vec());
-            (status, headers, body)
+            (status, headers, Ok(resp))
         }
         Err(e) => {
-            let headers = vec![("x-proxy-error".to_string(), e.to_string().into_bytes())];
-            (
-                502,
-                headers,
-                Some(format!("Proxy Error: {}", e).into_bytes()),
-            )
+            let message = format!("Proxy Error: {e}");
+            let headers = vec![("x-proxy-error".to_string(), e.into_bytes())];
+            (502, headers, Err(message.into_bytes()))
         }
     };
 
@@ -199,25 +245,35 @@ async fn proxy_handler(
         query_params,
         response_status,
         response_headers,
-        response_body: response_body.as_deref().map(body_for_log),
+        response_body: None,
         duration_ms,
         redirect_to,
+        in_progress: true,
+        response_truncated: false,
     };
 
-    if let Some(logs) = state.app_state.logs.write().get_mut(&state.endpoint.id) {
-        logs.push(log.clone());
-    }
-    if let Some(app_handle) = &state.app_handle {
-        let _ = app_handle.emit("request-log", &log);
-    }
+    let mut recorder = Recorder::new(
+        log,
+        state.app_state.clone(),
+        state.app_handle.clone(),
+        start,
+    );
 
     let mut http_response = HttpResponse::build(
         actix_web::http::StatusCode::from_u16(response_status)
             .unwrap_or(actix_web::http::StatusCode::OK),
     );
 
+    let switching = websocket && response_status == 101;
+    if switching {
+        http_response.upgrade("websocket");
+    }
+
     for (key, value) in &upstream_headers {
         let lower = key.to_lowercase();
+        if switching && (lower == "connection" || lower == "upgrade") {
+            continue;
+        }
         if lower != "transfer-encoding" && lower != "content-length" && lower != "content-encoding"
         {
             match &client_location {
@@ -231,9 +287,18 @@ async fn proxy_handler(
         }
     }
 
-    match response_body {
-        Some(body) => http_response.body(body),
-        None => http_response.finish(),
+    match (upstream, client_stream) {
+        (Ok(resp), Some(client_stream)) if switching => {
+            stream::tunnel(http_response, resp, client_stream, recorder).await
+        }
+        (Ok(resp), _) => {
+            let head_request = req.method() == actix_web::http::Method::HEAD;
+            stream::forward_body(http_response, resp, recorder, head_request)
+        }
+        (Err(message), _) => {
+            recorder.finish_with(&message);
+            http_response.body(message)
+        }
     }
 }
 
