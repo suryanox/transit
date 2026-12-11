@@ -3,11 +3,16 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use std::time::Duration;
+use tauri::Manager;
 use uuid::Uuid;
 
 mod proxy;
+mod storage;
 mod stream;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -16,6 +21,9 @@ pub struct ProxyEndpoint {
     pub local_port: u16,
     pub destination_url: String,
     pub created_at: String,
+    /// Why the proxy is not listening, if it could not be reopened.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// A header sent once is a string; a repeated header keeps every value in order.
@@ -52,6 +60,8 @@ pub struct AppState {
     pub endpoints: RwLock<HashMap<String, ProxyEndpoint>>,
     pub logs: RwLock<HashMap<String, Vec<RequestLog>>>,
     pub servers: RwLock<HashMap<String, actix_web::dev::ServerHandle>>,
+    /// Set when there is something new to save.
+    pub changed: AtomicBool,
 }
 
 impl AppState {
@@ -60,7 +70,12 @@ impl AppState {
             endpoints: RwLock::new(HashMap::new()),
             logs: RwLock::new(HashMap::new()),
             servers: RwLock::new(HashMap::new()),
+            changed: AtomicBool::new(false),
         }
+    }
+
+    pub fn mark_changed(&self) {
+        self.changed.store(true, Ordering::Relaxed);
     }
 }
 
@@ -75,9 +90,64 @@ type SharedState = Arc<AppState>;
 use std::sync::OnceLock;
 
 static APP_STATE: OnceLock<SharedState> = OnceLock::new();
+/// Where data is saved. Unset if saved data could not be read.
+static DATA_FILE: OnceLock<PathBuf> = OnceLock::new();
 
 fn get_state() -> SharedState {
     APP_STATE.get_or_init(|| Arc::new(AppState::new())).clone()
+}
+
+fn save_if_changed() {
+    static SAVING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _guard = SAVING.lock();
+    let state = get_state();
+    let Some(path) = DATA_FILE.get() else { return };
+    if state.changed.swap(false, Ordering::Relaxed) {
+        if let Err(error) = storage::save(path, &state) {
+            eprintln!("Could not save proxies and history: {error}");
+            state.mark_changed();
+        }
+    }
+}
+
+fn serve(app: tauri::AppHandle, endpoint: ProxyEndpoint, listener: TcpListener) {
+    let state = get_state();
+    thread::spawn(move || {
+        let rt = actix_rt::Runtime::new().unwrap();
+        rt.block_on(async {
+            if let Err(error) =
+                proxy::start_proxy_server(endpoint, state, listener, Some(app)).await
+            {
+                eprintln!("Proxy server stopped: {error}");
+            }
+        });
+    });
+}
+
+/// Loads saved data and reopens each proxy on the port it had before.
+fn restore(app: &tauri::AppHandle) -> Result<(), String> {
+    let directory = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let path = directory.join("transit.json");
+    let state = get_state();
+    storage::load(&path, &state).map_err(|e| e.to_string())?;
+    let _ = DATA_FILE.set(path);
+
+    let endpoints: Vec<_> = state.endpoints.read().values().cloned().collect();
+    for mut endpoint in endpoints {
+        let port = endpoint.local_port;
+        let listener = TcpListener::bind(("127.0.0.1", port));
+        endpoint.error = listener.as_ref().err().map(|error| {
+            format!("Could not open port {port}: {error}. Free it and restart Transit.")
+        });
+        state
+            .endpoints
+            .write()
+            .insert(endpoint.id.clone(), endpoint.clone());
+        if let Ok(listener) = listener {
+            serve(app.clone(), endpoint, listener);
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -104,27 +174,15 @@ fn create_proxy(app: tauri::AppHandle, destination_url: String) -> Result<ProxyE
         local_port: port,
         destination_url: destination_url.clone(),
         created_at,
+        error: None,
     };
 
     let state = get_state();
     state.endpoints.write().insert(id.clone(), endpoint.clone());
     state.logs.write().insert(id.clone(), Vec::new());
+    state.mark_changed();
 
-    let endpoint_clone = endpoint.clone();
-    let state_clone = state.clone();
-    let app_clone = app.clone();
-
-    thread::spawn(move || {
-        let rt = actix_rt::Runtime::new().unwrap();
-        rt.block_on(async {
-            if let Err(error) =
-                proxy::start_proxy_server(endpoint_clone, state_clone, listener, Some(app_clone))
-                    .await
-            {
-                eprintln!("Proxy server stopped: {error}");
-            }
-        });
-    });
+    serve(app, endpoint.clone(), listener);
 
     Ok(endpoint)
 }
@@ -175,6 +233,7 @@ fn delete_endpoint(endpoint_id: String) -> Result<(), String> {
 
     state.endpoints.write().remove(&endpoint_id);
     state.logs.write().remove(&endpoint_id);
+    state.mark_changed();
 
     Ok(())
 }
@@ -185,6 +244,7 @@ fn clear_logs(endpoint_id: String) -> Result<(), String> {
     if let Some(logs) = state.logs.write().get_mut(&endpoint_id) {
         logs.clear();
     }
+    state.mark_changed();
     Ok(())
 }
 
@@ -197,6 +257,19 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // The app still works without saved data, so do not stop it from opening.
+            if let Err(error) = restore(app.handle()) {
+                eprintln!("Could not load saved data; nothing will be saved: {error}");
+            }
+            thread::spawn(|| {
+                loop {
+                    thread::sleep(Duration::from_secs(2));
+                    save_if_changed();
+                }
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             create_proxy,
             get_endpoints,
@@ -206,6 +279,11 @@ pub fn run() {
             clear_logs,
             write_export_file
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                save_if_changed();
+            }
+        });
 }

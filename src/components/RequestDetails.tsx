@@ -20,7 +20,7 @@ export function RequestDetails({ log, localPort }: RequestDetailsProps) {
         `-X ${log.method}`,
         ...Object.entries(log.request_headers)
             .filter(([key]) => !["host", "content-length", "connection"].includes(key.toLowerCase()))
-            .map(([key, value]) => `-H ${shellQuote(`${key}: ${value}`)}`),
+            .flatMap(([key, value]) => [value].flat().map((item) => `-H ${shellQuote(`${key}: ${item}`)}`)),
         ...(log.request_body ? [`--data-raw ${shellQuote(log.request_body)}`] : []),
     ].join(" \\\n  ");
 
@@ -158,7 +158,7 @@ export function RequestDetails({ log, localPort }: RequestDetailsProps) {
                                                     fontSize: "12px",
                                                 }}
                                             >
-                                                {log.duration_ms} ms
+                                                {log.in_progress ? "live" : `${log.duration_ms} ms`}
                                             </Typography>
                                         </Box>
                                     </Box>
@@ -218,6 +218,11 @@ export function RequestDetails({ log, localPort }: RequestDetailsProps) {
                                     language="json"
                                 />
 
+                                {log.response_truncated && (
+                                    <Typography variant="caption" color="warning.main">
+                                        The logged body is incomplete (the log keeps up to 2 MB).
+                                    </Typography>
+                                )}
                                 {log.response_body && (
                                     <CodeBlock label="Body" content={formatJson(log.response_body) || ""} language="json" />
                                 )}

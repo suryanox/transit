@@ -15,6 +15,8 @@ use crate::{AppState, RequestLog};
 /// How much of a response body is kept in the log. The client always gets all of it.
 const CAPTURE_LIMIT: usize = 2 * 1024 * 1024;
 const LIVE_UPDATE_EVERY: Duration = Duration::from_millis(500);
+/// Oldest requests are dropped beyond this many for each proxy.
+const MAX_LOGS: usize = 500;
 
 /// Owns one log entry until its response is over. Dropping it (for example when
 /// the client disconnects) also finishes the entry.
@@ -41,7 +43,11 @@ impl Recorder {
         log.duration_ms = start.elapsed().as_millis() as u64;
         if let Some(logs) = app_state.logs.write().get_mut(&log.endpoint_id) {
             logs.push(log.clone());
+            if logs.len() > MAX_LOGS {
+                logs.remove(0);
+            }
         }
+        app_state.mark_changed();
         if let Some(handle) = &app_handle {
             let _ = handle.emit("request-log", &log);
         }
@@ -97,6 +103,9 @@ impl Recorder {
             .and_then(|logs| logs.iter_mut().find(|entry| entry.id == self.log.id))
             .map(|entry| *entry = self.log.clone())
             .is_some();
+        if stored {
+            self.app_state.mark_changed();
+        }
         if let (true, Some(handle)) = (stored, &self.app_handle) {
             let _ = handle.emit("request-log", &self.log);
         }
@@ -253,6 +262,7 @@ mod tests {
             local_port: port,
             destination_url: format!("http://{}", upstream.local_addr().unwrap()),
             created_at: String::new(),
+            error: None,
         };
         let server_state = state.clone();
         actix_rt::spawn(async move {

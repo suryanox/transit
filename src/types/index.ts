@@ -3,6 +3,7 @@ export interface ProxyEndpoint {
   local_port: number;
   destination_url: string;
   created_at: string;
+  error?: string | null;
 }
 
 export interface RequestLog {
@@ -11,11 +12,14 @@ export interface RequestLog {
   timestamp: string;
   method: string;
   path: string;
-  request_headers: Record<string, string>;
+  request_headers: Record<string, string | string[]>;
   request_body: string | null;
   query_params: Record<string, string>;
   response_status: number;
-  response_headers: Record<string, string>;
+  response_headers: Record<string, string | string[]>;
   response_body: string | null;
   duration_ms: number;
+  redirect_to: string | null;
+  in_progress: boolean;
+  response_truncated: boolean;
 }

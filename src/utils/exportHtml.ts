@@ -24,7 +24,7 @@ function redactObject(value: unknown): unknown {
   return value;
 }
 
-function redactRecord(record: Record<string, string>): Record<string, string> {
+function redactRecord<T>(record: Record<string, T>): Record<string, T | string> {
   return Object.fromEntries(
     Object.entries(record).map(([key, value]) => [key, SENSITIVE_KEY.test(key) ? "[REDACTED]" : value]),
   );

@@ -13,6 +13,7 @@ import { Info as InfoIcon, Search as SearchIcon } from "@mui/icons-material";
 import { useMemo, useState } from "react";
 import { RequestLog } from "../types";
 import { methodColors, getStatusColor } from "../utils";
+import { groupRedirects } from "../utils/redirects";
 
 interface RequestListProps {
   logs: RequestLog[];
@@ -31,17 +32,23 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
     () => [...new Set(logs.map((log) => log.method))].sort(),
     [logs],
   );
-  const filteredLogs = useMemo(() => {
+  const threads = useMemo(() => groupRedirects(logs), [logs]);
+  // Newest thread first; inside a thread, the original request stays on top.
+  const rows = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return logs.filter((log) => {
+    const matches = (log: RequestLog) => {
       const matchesSearch = !query || `${log.method} ${log.path}`.toLowerCase().includes(query);
       const matchesMethod = method === "all" || log.method === method;
       const matchesStatus =
         status === "all" || `${Math.floor(log.response_status / 100)}xx` === status;
       const matchesSlow = !slowOnly || log.duration_ms >= 1000;
       return matchesSearch && matchesMethod && matchesStatus && matchesSlow;
-    });
-  }, [logs, method, search, slowOnly, status]);
+    };
+    return threads
+      .filter((thread) => thread.some(matches))
+      .reverse()
+      .flatMap((thread) => thread.map((log, hop) => ({ log, isRedirect: hop > 0 })));
+  }, [threads, method, search, slowOnly, status]);
 
   return (
     <Box
@@ -72,7 +79,7 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
           Requests
         </Typography>
         <Chip
-          label={filteredLogs.length === logs.length ? logs.length : `${filteredLogs.length}/${logs.length}`}
+          label={rows.length === logs.length ? logs.length : `${rows.length}/${logs.length}`}
           size="small"
           sx={{
             height: 20,
@@ -124,13 +131,13 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
               Send requests to your proxy URL
             </Typography>
           </Box>
-        ) : filteredLogs.length === 0 ? (
+        ) : rows.length === 0 ? (
           <Box sx={{ p: 3, textAlign: "center" }}>
             <Typography variant="body2" color="text.secondary">No matching requests</Typography>
           </Box>
         ) : (
           <List disablePadding>
-            {[...filteredLogs].reverse().map((log) => (
+            {rows.map(({ log, isRedirect }) => (
               <ListItemButton
                 key={log.id}
                 selected={selectedLogId === log.id}
@@ -140,6 +147,15 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
                   mb: 0.5,
                   py: 1,
                   px: 1.5,
+                  ...(isRedirect && {
+                    ml: 2,
+                    mt: -0.5,
+                    width: "auto",
+                    borderLeft: 2,
+                    borderColor: "divider",
+                    borderTopLeftRadius: 0,
+                    borderBottomLeftRadius: 0,
+                  }),
                   "&.Mui-selected": {
                     bgcolor: alpha(theme.palette.primary.main, 0.1),
                   },
@@ -158,20 +174,28 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
                     mr: 1,
                   }}
                 />
-                <Typography
-                  sx={{
-                    flex: 1,
-                    fontFamily: '"JetBrains Mono", monospace',
-                    fontSize: "11px",
-                    color: "text.secondary",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                    mr: 1,
-                  }}
-                >
-                  {log.path}
-                </Typography>
+                <Box sx={{ flex: 1, minWidth: 0, mr: 1 }}>
+                  <Typography
+                    noWrap
+                    sx={{
+                      fontFamily: '"JetBrains Mono", monospace',
+                      fontSize: "11px",
+                      color: "text.secondary",
+                    }}
+                  >
+                    {isRedirect && "↳ "}
+                    {log.path}
+                  </Typography>
+                  {log.response_status >= 300 && log.response_status < 400 && log.response_headers.location && (
+                    <Typography
+                      noWrap
+                      title={String(log.response_headers.location)}
+                      sx={{ fontSize: "10px", color: "text.disabled" }}
+                    >
+                      {log.redirect_to ? "redirects to" : "leaves proxy:"} {log.redirect_to ?? log.response_headers.location}
+                    </Typography>
+                  )}
+                </Box>
                 <Chip
                   label={log.response_status}
                   size="small"
@@ -193,7 +217,7 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
                     flexShrink: 0,
                   }}
                 >
-                  {log.duration_ms}ms
+                  {log.in_progress ? "live" : `${log.duration_ms}ms`}
                 </Typography>
               </ListItemButton>
             ))}

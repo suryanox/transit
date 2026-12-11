@@ -183,8 +183,8 @@ export function Sidebar({
                                         width: 6,
                                         height: 6,
                                         borderRadius: "50%",
-                                        bgcolor: "success.main",
-                                        boxShadow: `0 0 8px ${theme.palette.success.main}`,
+                                        bgcolor: ep.error ? "error.main" : "success.main",
+                                        boxShadow: `0 0 8px ${ep.error ? theme.palette.error.main : theme.palette.success.main}`,
                                         mr: 1.5,
                                         flexShrink: 0,
                                     }}
@@ -211,6 +211,11 @@ export function Sidebar({
                                     >
                                         {ep.destination_url}
                                     </Typography>
+                                    {ep.error && (
+                                        <Typography sx={{ fontSize: "10px", color: "error.main" }}>
+                                            {ep.error}
+                                        </Typography>
+                                    )}
                                 </Box>
 
                                 <IconButton
