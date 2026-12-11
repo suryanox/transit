@@ -44,7 +44,6 @@ fn record_header(headers: &mut HashMap<String, HeaderLog>, name: &str, value: &[
     };
 }
 
-/// A client that hands redirects back to the caller instead of following them.
 /// There is no overall timeout, so long downloads and event streams stay open.
 fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
@@ -637,7 +636,6 @@ mod tests {
         )
         .await;
 
-        // Decoded by the proxy, so the header must go.
         let request = aw_test::TestRequest::get()
             .uri("/zstd")
             .insert_header(("accept-encoding", "zstd"))
@@ -646,7 +644,6 @@ mod tests {
         assert!(response.headers().get("content-encoding").is_none());
         assert_eq!(aw_test::read_body(response).await, "hello");
 
-        // Not decodable by the proxy, so the client needs the header.
         let request = aw_test::TestRequest::get().uri("/other").to_request();
         let response = aw_test::call_service(&app, request).await;
         assert_eq!(

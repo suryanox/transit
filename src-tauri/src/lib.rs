@@ -21,12 +21,10 @@ pub struct ProxyEndpoint {
     pub local_port: u16,
     pub destination_url: String,
     pub created_at: String,
-    /// Why the proxy is not listening, if it could not be reopened.
     #[serde(default)]
     pub error: Option<String>,
 }
 
-/// A header sent once is a string; a repeated header keeps every value in order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum HeaderLog {
@@ -50,7 +48,6 @@ pub struct RequestLog {
     pub duration_ms: u64,
     /// For a redirect that stays on this proxy, the path the client should request next.
     pub redirect_to: Option<String>,
-    /// The response is still streaming, or the WebSocket is still open.
     pub in_progress: bool,
     /// The logged body is incomplete. The client may still have received all of it.
     pub response_truncated: bool,
@@ -60,7 +57,6 @@ pub struct AppState {
     pub endpoints: RwLock<HashMap<String, ProxyEndpoint>>,
     pub logs: RwLock<HashMap<String, Vec<RequestLog>>>,
     pub servers: RwLock<HashMap<String, actix_web::dev::ServerHandle>>,
-    /// Set when there is something new to save.
     pub changed: AtomicBool,
 }
 
@@ -124,7 +120,6 @@ fn serve(app: tauri::AppHandle, endpoint: ProxyEndpoint, listener: TcpListener) 
     });
 }
 
-/// Loads saved data and reopens each proxy on the port it had before.
 fn restore(app: &tauri::AppHandle) -> Result<(), String> {
     let directory = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let path = directory.join("transit.json");
@@ -258,7 +253,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            // The app still works without saved data, so do not stop it from opening.
             if let Err(error) = restore(app.handle()) {
                 eprintln!("Could not load saved data; nothing will be saved: {error}");
             }

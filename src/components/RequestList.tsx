@@ -33,7 +33,6 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
     [logs],
   );
   const threads = useMemo(() => groupRedirects(logs), [logs]);
-  // Newest thread first; inside a thread, the original request stays on top.
   const rows = useMemo(() => {
     const query = search.trim().toLowerCase();
     const matches = (log: RequestLog) => {

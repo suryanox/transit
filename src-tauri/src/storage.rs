@@ -1,5 +1,3 @@
-//! Saves proxies and their request history between runs.
-//!
 //! The file holds captured traffic as is, including credentials, so on Unix it
 //! is readable only by the current user.
 
@@ -11,7 +9,6 @@ use std::path::Path;
 
 use crate::{AppState, ProxyEndpoint, RequestLog};
 
-/// Rough limit on the bodies saved for one proxy. The newest requests are kept.
 const SAVED_BODY_BYTES: usize = 25 * 1024 * 1024;
 
 #[derive(Default, Deserialize)]
@@ -86,7 +83,6 @@ pub fn load(path: &Path, state: &AppState) -> io::Result<()> {
 
     let mut logs = saved.logs;
     for log in logs.values_mut().flatten() {
-        // Nothing is still streaming after a restart.
         if log.in_progress {
             log.in_progress = false;
             log.response_truncated |= log.response_status != 101;
