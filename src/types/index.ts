@@ -14,6 +14,7 @@ export interface RequestLog {
   path: string;
   request_headers: Record<string, string | string[]>;
   request_body: string | null;
+  request_body_base64?: boolean;
   query_params: Record<string, string>;
   response_status: number;
   response_headers: Record<string, string | string[]>;

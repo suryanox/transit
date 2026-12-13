@@ -163,6 +163,7 @@ async fn proxy_handler(
         .unwrap_or_default();
 
     let request_body = (!body.is_empty()).then(|| body_for_log(&body));
+    let request_body_base64 = std::str::from_utf8(&body).is_err();
     let base = match Url::parse(&state.endpoint.destination_url) {
         Ok(url) => url,
         Err(_) => return HttpResponse::BadGateway().body("Invalid proxy destination"),
@@ -245,6 +246,7 @@ async fn proxy_handler(
         path: path.to_string(),
         request_headers,
         request_body,
+        request_body_base64,
         query_params,
         response_status,
         response_headers,

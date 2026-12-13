@@ -191,7 +191,7 @@ pub async fn tunnel(
             return HttpResponse::BadGateway().body(format!("WebSocket upgrade failed: {error}"));
         }
     };
-    let (mut reader, mut writer) = tokio::io::split(upgraded);
+    let (reader, mut writer) = tokio::io::split(upgraded);
 
     actix_rt::spawn(async move {
         while let Some(Ok(chunk)) = client.next().await {
@@ -344,6 +344,48 @@ mod tests {
         let logs = state.logs.read();
         assert_eq!(logs["test"][0].response_status, 101);
         assert!(!logs["test"][0].in_progress);
+    }
+
+    #[actix_rt::test]
+    #[ignore = "requires a loopback listener; run in CI or a normal developer environment"]
+    async fn replays_an_edited_request_through_the_proxy() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (port, state) = proxy_to(&upstream).await;
+
+        actix_rt::spawn(async move {
+            let (mut socket, _) = upstream.accept().await.unwrap();
+            let request = read_until(&mut socket, "abc").await;
+            assert!(request.starts_with("PATCH /edited?x=2 HTTP/1.1"), "{request}");
+            assert!(request.contains("x-tag: one") && request.contains("x-tag: two"));
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+
+        let header = |name: &str, value: &str| (name.to_string(), value.to_string());
+        crate::replay::send(
+            port,
+            crate::replay::ReplayRequest {
+                method: "PATCH".into(),
+                path: "/edited?x=2".into(),
+                headers: vec![
+                    header("host", "stale.example"),
+                    header("content-length", "999"),
+                    header("x-tag", "one"),
+                    header("x-tag", "two"),
+                ],
+                body: Some("YWJj".into()),
+                body_is_base64: true,
+            },
+        )
+        .await
+        .unwrap();
+
+        let logs = state.logs.read();
+        assert_eq!(logs["test"][0].path, "/edited?x=2");
+        assert_eq!(logs["test"][0].request_body.as_deref(), Some("abc"));
+        assert_eq!(logs["test"][0].response_status, 200);
     }
 
     async fn read_until_closed(socket: &mut TcpStream) {

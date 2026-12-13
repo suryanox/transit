@@ -12,6 +12,7 @@ use tauri::Manager;
 use uuid::Uuid;
 
 mod proxy;
+mod replay;
 mod storage;
 mod stream;
 
@@ -41,6 +42,9 @@ pub struct RequestLog {
     pub path: String,
     pub request_headers: HashMap<String, HeaderLog>,
     pub request_body: Option<String>,
+    /// A binary request body is logged as base64.
+    #[serde(default)]
+    pub request_body_base64: bool,
     pub query_params: HashMap<String, String>,
     pub response_status: u16,
     pub response_headers: HashMap<String, HeaderLog>,
@@ -248,6 +252,24 @@ fn write_export_file(path: String, contents: String) -> Result<(), String> {
     fs::write(&path, contents).map_err(|error| format!("Could not write export: {error}"))
 }
 
+#[tauri::command]
+async fn replay_request(
+    endpoint_id: String,
+    request: replay::ReplayRequest,
+) -> Result<(), String> {
+    let endpoint = get_state()
+        .endpoints
+        .read()
+        .get(&endpoint_id)
+        .cloned()
+        .ok_or("This proxy no longer exists")?;
+    // Without our listener, the port may belong to another program.
+    if let Some(error) = endpoint.error {
+        return Err(error);
+    }
+    replay::send(endpoint.local_port, request).await
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -271,7 +293,8 @@ pub fn run() {
             get_log_detail,
             delete_endpoint,
             clear_logs,
-            write_export_file
+            write_export_file,
+            replay_request
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

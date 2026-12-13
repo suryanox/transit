@@ -3,6 +3,7 @@ import { Terminal as TerminalIcon } from "@mui/icons-material";
 import { RequestLog } from "../types";
 import { methodColors, getStatusColor, formatJson } from "../utils";
 import { CodeBlock } from "./CodeBlock";
+import { ReplayButtons } from "./ReplayButtons";
 
 interface RequestDetailsProps {
     log: RequestLog;
@@ -57,6 +58,7 @@ export function RequestDetails({ log, localPort }: RequestDetailsProps) {
                 </Typography>
             </Box>
             <Box sx={{ px: 2.5, py: 1, borderBottom: 1, borderColor: "divider", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 0.5 }}>
+                <ReplayButtons key={log.id} log={log} />
                 <Button size="small" variant="outlined" startIcon={<TerminalIcon />} onClick={() => navigator.clipboard.writeText(curl)}>
                     Copy as cURL
                 </Button>
