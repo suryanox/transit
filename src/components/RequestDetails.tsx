@@ -1,5 +1,5 @@
 import { Box, Typography, Paper, Chip, Stack, useTheme, alpha, Button } from "@mui/material";
-import { Terminal as TerminalIcon } from "@mui/icons-material";
+import { Terminal as TerminalIcon, Science as MockIcon } from "@mui/icons-material";
 import { RequestLog } from "../types";
 import { methodColors, getStatusColor, formatJson } from "../utils";
 import { CodeBlock } from "./CodeBlock";
@@ -8,13 +8,14 @@ import { ReplayButtons } from "./ReplayButtons";
 interface RequestDetailsProps {
     log: RequestLog;
     localPort: number;
+    onMock: (log: RequestLog) => void;
 }
 
 function shellQuote(value: string): string {
     return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-export function RequestDetails({ log, localPort }: RequestDetailsProps) {
+export function RequestDetails({ log, localPort, onMock }: RequestDetailsProps) {
     const theme = useTheme();
     const curl = [
         `curl ${shellQuote(`http://localhost:${localPort}${log.path}`)}`,
@@ -59,6 +60,11 @@ export function RequestDetails({ log, localPort }: RequestDetailsProps) {
             </Box>
             <Box sx={{ px: 2.5, py: 1, borderBottom: 1, borderColor: "divider", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 0.5 }}>
                 <ReplayButtons key={log.id} log={log} />
+                {log.response_status !== 101 && (
+                    <Button size="small" variant="outlined" startIcon={<MockIcon />} onClick={() => onMock(log)}>
+                        Mock response
+                    </Button>
+                )}
                 <Button size="small" variant="outlined" startIcon={<TerminalIcon />} onClick={() => navigator.clipboard.writeText(curl)}>
                     Copy as cURL
                 </Button>
@@ -197,7 +203,7 @@ export function RequestDetails({ log, localPort }: RequestDetailsProps) {
                             }}
                         >
                             <Typography variant="body2" fontWeight={500}>
-                                Response
+                                Response{log.mocked ? " (mocked)" : ""}
                             </Typography>
                             <Chip
                                 label={log.response_status}

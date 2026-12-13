@@ -10,6 +10,7 @@ use tauri::AppHandle;
 use url::Url;
 use uuid::Uuid;
 
+use crate::mock::{self, MockRule};
 use crate::stream::{self, Recorder};
 use crate::{AppState, HeaderLog, ProxyEndpoint, RequestLog};
 
@@ -123,6 +124,42 @@ fn target_url(base: &Url, request: &HttpRequest) -> Result<Url, url::ParseError>
     Ok(target)
 }
 
+async fn respond_with_mock(
+    rule: MockRule,
+    mut log: RequestLog,
+    state: &ProxyState,
+    start: Instant,
+) -> HttpResponse {
+    let status = actix_web::http::StatusCode::from_u16(rule.status)
+        .unwrap_or(actix_web::http::StatusCode::OK);
+    let mut response = HttpResponse::build(status);
+    for (name, value) in &rule.headers {
+        let lower = name.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "content-length" | "transfer-encoding" | "connection"
+        ) {
+            continue;
+        }
+        response.append_header((name.as_str(), value.as_str()));
+        record_header(&mut log.response_headers, &lower, value.as_bytes());
+    }
+    log.response_status = rule.status;
+    log.mocked = true;
+
+    let mut recorder = Recorder::new(
+        log,
+        state.app_state.clone(),
+        state.app_handle.clone(),
+        start,
+    );
+    if rule.delay_ms > 0 {
+        actix_rt::time::sleep(Duration::from_millis(rule.delay_ms)).await;
+    }
+    recorder.finish_with(rule.body.as_bytes());
+    response.body(rule.body)
+}
+
 async fn proxy_handler(
     req: HttpRequest,
     payload: web::Payload,
@@ -162,8 +199,34 @@ async fn proxy_handler(
         })
         .unwrap_or_default();
 
-    let request_body = (!body.is_empty()).then(|| body_for_log(&body));
-    let request_body_base64 = std::str::from_utf8(&body).is_err();
+    let mut log = RequestLog {
+        id: Uuid::new_v4().to_string(),
+        endpoint_id: state.endpoint.id.clone(),
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        method: method_name,
+        path: path.to_string(),
+        request_headers,
+        request_body: (!body.is_empty()).then(|| body_for_log(&body)),
+        request_body_base64: std::str::from_utf8(&body).is_err(),
+        query_params,
+        response_status: 0,
+        response_headers: HashMap::new(),
+        response_body: None,
+        duration_ms: 0,
+        redirect_to: None,
+        in_progress: true,
+        response_truncated: false,
+        mocked: false,
+    };
+
+    if !websocket {
+        let rule = state.app_state.mocks.read().get(&state.endpoint.id).and_then(|rules| {
+            mock::find(rules, &log.method, req.uri().path()).cloned()
+        });
+        if let Some(rule) = rule {
+            return respond_with_mock(rule, log, &state, start).await;
+        }
+    }
     let base = match Url::parse(&state.endpoint.destination_url) {
         Ok(url) => url,
         Err(_) => return HttpResponse::BadGateway().body("Invalid proxy destination"),
@@ -191,7 +254,7 @@ async fn proxy_handler(
         }
     }
 
-    if request_body.is_some() {
+    if log.request_body.is_some() {
         req_builder = req_builder.body(body.clone());
     }
 
@@ -238,24 +301,10 @@ async fn proxy_handler(
         None => (None, None),
     };
 
-    let log = RequestLog {
-        id: Uuid::new_v4().to_string(),
-        endpoint_id: state.endpoint.id.clone(),
-        timestamp: chrono::Utc::now().to_rfc3339(),
-        method: method_name,
-        path: path.to_string(),
-        request_headers,
-        request_body,
-        request_body_base64,
-        query_params,
-        response_status,
-        response_headers,
-        response_body: None,
-        duration_ms,
-        redirect_to,
-        in_progress: true,
-        response_truncated: false,
-    };
+    log.response_status = response_status;
+    log.response_headers = response_headers;
+    log.duration_ms = duration_ms;
+    log.redirect_to = redirect_to;
 
     let mut recorder = Recorder::new(
         log,
@@ -655,6 +704,82 @@ mod tests {
         assert_eq!(aw_test::read_body(response).await, "still encoded");
 
         upstream_handle.stop(false).await;
+    }
+
+    #[actix_rt::test]
+    async fn answers_from_a_matching_mock_without_contacting_the_server() {
+        let rule = |id: &str, enabled, method: &str, status, delay_ms| MockRule {
+            id: id.into(),
+            enabled,
+            method: method.into(),
+            path: "/users/*".into(),
+            status,
+            headers: vec![
+                ("Content-Type".into(), "application/json".into()),
+                ("content-length".into(), "999".into()),
+                ("x-tag".into(), "1".into()),
+                ("x-tag".into(), "2".into()),
+            ],
+            body: format!("{{\"rule\":\"{id}\"}}"),
+            delay_ms,
+        };
+        let app_state = Arc::new(AppState::new());
+        app_state
+            .logs
+            .write()
+            .insert("test-endpoint".to_string(), Vec::new());
+        app_state.mocks.write().insert(
+            "test-endpoint".to_string(),
+            vec![
+                rule("disabled", false, "", 500, 0),
+                rule("slow", true, "GET", 201, 40),
+            ],
+        );
+        let proxy_state = web::Data::new(ProxyState {
+            client: Client::builder().build().unwrap(),
+            endpoint: endpoint("http://127.0.0.1:1".to_string()),
+            app_state: app_state.clone(),
+            app_handle: None,
+        });
+        let app = aw_test::init_service(
+            App::new()
+                .app_data(proxy_state)
+                .default_service(web::route().to(proxy_handler)),
+        )
+        .await;
+
+        let response = aw_test::call_service(
+            &app,
+            aw_test::TestRequest::get().uri("/users/42?x=1").to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(
+            response.headers().get("content-type").unwrap(),
+            "application/json"
+        );
+        let tags: Vec<_> = response.headers().get_all("x-tag").collect();
+        assert_eq!(tags, ["1", "2"]);
+        assert_eq!(aw_test::read_body(response).await, "{\"rule\":\"slow\"}");
+
+        {
+            let logs = app_state.logs.read();
+            let log = &logs["test-endpoint"][0];
+            assert_eq!(logs["test-endpoint"].len(), 1);
+            assert!(log.mocked && !log.in_progress);
+            assert_eq!(log.response_status, 201);
+            assert!(log.duration_ms >= 40);
+            assert_eq!(log.response_body.as_deref(), Some("{\"rule\":\"slow\"}"));
+            assert!(!log.response_headers.contains_key("content-length"));
+        }
+
+        let response = aw_test::call_service(
+            &app,
+            aw_test::TestRequest::post().uri("/users/42").to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        assert!(!app_state.logs.read()["test-endpoint"][1].mocked);
     }
 
     #[actix_rt::test]

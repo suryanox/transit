@@ -11,6 +11,7 @@ use std::time::Duration;
 use tauri::Manager;
 use uuid::Uuid;
 
+mod mock;
 mod proxy;
 mod replay;
 mod storage;
@@ -55,12 +56,15 @@ pub struct RequestLog {
     pub in_progress: bool,
     /// The logged body is incomplete. The client may still have received all of it.
     pub response_truncated: bool,
+    #[serde(default)]
+    pub mocked: bool,
 }
 
 pub struct AppState {
     pub endpoints: RwLock<HashMap<String, ProxyEndpoint>>,
     pub logs: RwLock<HashMap<String, Vec<RequestLog>>>,
     pub servers: RwLock<HashMap<String, actix_web::dev::ServerHandle>>,
+    pub mocks: RwLock<HashMap<String, Vec<mock::MockRule>>>,
     pub changed: AtomicBool,
 }
 
@@ -70,6 +74,7 @@ impl AppState {
             endpoints: RwLock::new(HashMap::new()),
             logs: RwLock::new(HashMap::new()),
             servers: RwLock::new(HashMap::new()),
+            mocks: RwLock::new(HashMap::new()),
             changed: AtomicBool::new(false),
         }
     }
@@ -232,6 +237,7 @@ fn delete_endpoint(endpoint_id: String) -> Result<(), String> {
 
     state.endpoints.write().remove(&endpoint_id);
     state.logs.write().remove(&endpoint_id);
+    state.mocks.write().remove(&endpoint_id);
     state.mark_changed();
 
     Ok(())
@@ -250,6 +256,28 @@ fn clear_logs(endpoint_id: String) -> Result<(), String> {
 #[tauri::command]
 fn write_export_file(path: String, contents: String) -> Result<(), String> {
     fs::write(&path, contents).map_err(|error| format!("Could not write export: {error}"))
+}
+
+#[tauri::command]
+fn get_mocks(endpoint_id: String) -> Vec<mock::MockRule> {
+    get_state()
+        .mocks
+        .read()
+        .get(&endpoint_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_mocks(endpoint_id: String, mocks: Vec<mock::MockRule>) -> Result<(), String> {
+    let state = get_state();
+    if !state.endpoints.read().contains_key(&endpoint_id) {
+        return Err("This proxy no longer exists".to_string());
+    }
+    mocks.iter().try_for_each(mock::validate)?;
+    state.mocks.write().insert(endpoint_id, mocks);
+    state.mark_changed();
+    Ok(())
 }
 
 #[tauri::command]
@@ -294,7 +322,9 @@ pub fn run() {
             delete_endpoint,
             clear_logs,
             write_export_file,
-            replay_request
+            replay_request,
+            get_mocks,
+            set_mocks
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

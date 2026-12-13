@@ -13,8 +13,10 @@ import {
   DialogTitle,
   Snackbar,
 } from "@mui/material";
-import { ProxyEndpoint, RequestLog } from "./types";
+import { ProxyEndpoint, RequestLog, MockRule } from "./types";
 import { buildLogsHtml } from "./utils/exportHtml";
+import { mockFromLog } from "./utils/mocks";
+import { MocksDialog } from "./components/MocksDialog";
 import {
   Sidebar,
   RequestList,
@@ -31,6 +33,7 @@ function App() {
   const [logs, setLogs] = useState<RequestLog[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [mocks, setMocks] = useState<{ draft: MockRule | null } | null>(null);
   const [confirmation, setConfirmation] = useState<
     { type: "delete"; endpointId: string } | { type: "clear" } | null
   >(null);
@@ -188,6 +191,7 @@ function App() {
               endpoint={currentEndpoint}
               onClearLogs={handleClearLogs}
               onExportHtml={handleExportHtml}
+              onOpenMocks={() => setMocks({ draft: null })}
               clearing={clearing}
             />
 
@@ -199,7 +203,11 @@ function App() {
               />
 
               {selectedLog ? (
-                <RequestDetails log={selectedLog} localPort={currentEndpoint.local_port} />
+                <RequestDetails
+                  log={selectedLog}
+                  localPort={currentEndpoint.local_port}
+                  onMock={(log) => setMocks({ draft: mockFromLog(log) })}
+                />
               ) : (
                 <NoRequestSelected />
               )}
@@ -209,6 +217,9 @@ function App() {
           <NoProxySelected />
         )}
       </Box>
+      {mocks && currentEndpoint && (
+        <MocksDialog endpointId={currentEndpoint.id} draft={mocks.draft} onClose={() => setMocks(null)} />
+      )}
       <Snackbar open={Boolean(error)} autoHideDuration={6000} onClose={() => setError(null)}>
         <Alert severity="error" onClose={() => setError(null)} sx={{ width: "100%" }}>
           {error}

@@ -3,6 +3,7 @@ import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextF
 import { Edit as EditIcon, Replay as ReplayIcon } from "@mui/icons-material";
 import { invoke } from "@tauri-apps/api/core";
 import { RequestLog } from "../types";
+import { parseHeaders } from "../utils/headers";
 
 const MANAGED_HEADERS = ["host", "content-length", "connection", "transfer-encoding", "upgrade"];
 const monospace = { sx: { fontFamily: '"JetBrains Mono", monospace', fontSize: "12px" } };
@@ -17,17 +18,6 @@ function toDraft(log: RequestLog) {
             .join("\n"),
         body: log.request_body ?? "",
     };
-}
-
-function parseHeaders(text: string): [string, string][] {
-    return text
-        .split("\n")
-        .filter((line) => line.trim())
-        .map((line) => {
-            const colon = line.indexOf(":");
-            if (colon < 1) throw new Error(`Write each header as "Name: value". Check: ${line}`);
-            return [line.slice(0, colon).trim(), line.slice(colon + 1).trim()];
-        });
 }
 
 export function ReplayButtons({ log }: { log: RequestLog }) {

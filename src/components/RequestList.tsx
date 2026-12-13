@@ -185,6 +185,11 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
                     {isRedirect && "↳ "}
                     {log.path}
                   </Typography>
+                  {log.mocked && (
+                    <Typography noWrap sx={{ fontSize: "10px", color: "info.main" }}>
+                      mocked
+                    </Typography>
+                  )}
                   {log.response_status >= 300 && log.response_status < 400 && log.response_headers.location && (
                     <Typography
                       noWrap

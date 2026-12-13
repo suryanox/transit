@@ -7,6 +7,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
+use crate::mock::MockRule;
 use crate::{AppState, ProxyEndpoint, RequestLog};
 
 const SAVED_BODY_BYTES: usize = 25 * 1024 * 1024;
@@ -15,12 +16,15 @@ const SAVED_BODY_BYTES: usize = 25 * 1024 * 1024;
 struct Saved {
     endpoints: Vec<ProxyEndpoint>,
     logs: HashMap<String, Vec<RequestLog>>,
+    #[serde(default)]
+    mocks: HashMap<String, Vec<MockRule>>,
 }
 
 #[derive(Serialize)]
 struct Saving<'a> {
     endpoints: Vec<&'a ProxyEndpoint>,
     logs: HashMap<&'a String, &'a [RequestLog]>,
+    mocks: &'a HashMap<String, Vec<MockRule>>,
 }
 
 fn newest_within_limit(logs: &[RequestLog]) -> &[RequestLog] {
@@ -41,12 +45,14 @@ pub fn save(path: &Path, state: &AppState) -> io::Result<()> {
     let json = {
         let endpoints = state.endpoints.read();
         let logs = state.logs.read();
+        let mocks = state.mocks.read();
         serde_json::to_vec(&Saving {
             endpoints: endpoints.values().collect(),
             logs: logs
                 .iter()
                 .map(|(id, entries)| (id, newest_within_limit(entries)))
                 .collect(),
+            mocks: &mocks,
         })?
     };
 
@@ -82,6 +88,7 @@ pub fn load(path: &Path, state: &AppState) -> io::Result<()> {
     };
 
     let mut logs = saved.logs;
+    let mut mocks = saved.mocks;
     for log in logs.values_mut().flatten() {
         if log.in_progress {
             log.in_progress = false;
@@ -89,10 +96,13 @@ pub fn load(path: &Path, state: &AppState) -> io::Result<()> {
         }
     }
     for endpoint in saved.endpoints {
-        state
-            .logs
-            .write()
-            .insert(endpoint.id.clone(), logs.remove(&endpoint.id).unwrap_or_default());
+        state.logs.write().insert(
+            endpoint.id.clone(),
+            logs.remove(&endpoint.id).unwrap_or_default(),
+        );
+        if let Some(rules) = mocks.remove(&endpoint.id) {
+            state.mocks.write().insert(endpoint.id.clone(), rules);
+        }
         state.endpoints.write().insert(endpoint.id.clone(), endpoint);
     }
     Ok(())
@@ -134,11 +144,25 @@ mod tests {
             },
         );
         state.logs.write().insert("e".into(), vec![log("1", 3)]);
+        state.mocks.write().insert(
+            "e".into(),
+            vec![MockRule {
+                id: "m".into(),
+                enabled: true,
+                method: String::new(),
+                path: "/users/*".into(),
+                status: 201,
+                headers: vec![("x-a".into(), "1".into())],
+                body: "hi".into(),
+                delay_ms: 5,
+            }],
+        );
         save(&path, &state).unwrap();
 
         let restored = AppState::new();
         load(&path, &restored).unwrap();
         assert_eq!(restored.endpoints.read()["e"].local_port, 4321);
+        assert_eq!(restored.mocks.read()["e"][0].path, "/users/*");
         let logs = restored.logs.read();
         assert!(!logs["e"][0].in_progress);
         assert_eq!(logs["e"][0].request_headers.len(), 1);

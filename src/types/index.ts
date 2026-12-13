@@ -23,4 +23,16 @@ export interface RequestLog {
   redirect_to: string | null;
   in_progress: boolean;
   response_truncated: boolean;
+  mocked?: boolean;
+}
+
+export interface MockRule {
+  id: string;
+  enabled: boolean;
+  method: string;
+  path: string;
+  status: number;
+  headers: [string, string][];
+  body: string;
+  delay_ms: number;
 }
