@@ -4,7 +4,7 @@ A lightweight Rust desktop proxy that forwards requests and logs the complete re
 
 ## Demo
 
-![Transit Demo](demo.gif)
+![Transit Demo](demo1.gif)
 
 The demo creates a proxy, captures traffic (JSON, a 404, a redirect chain and a live event stream), then replays and edits a request, mocks a response and simulates a server error.
 
