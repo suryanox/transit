@@ -15,6 +15,7 @@ import {
   ArrowForward as ArrowIcon,
   Html as HtmlIcon,
   Science as MockIcon,
+  Bolt as FailureIcon,
 } from "@mui/icons-material";
 import { ProxyEndpoint } from "../types";
 
@@ -23,10 +24,11 @@ interface ProxyHeaderProps {
   onClearLogs: () => void;
   onExportHtml: () => void;
   onOpenMocks: () => void;
+  onOpenFailures: () => void;
   clearing?: boolean;
 }
 
-export function ProxyHeader({ endpoint, onClearLogs, onExportHtml, onOpenMocks, clearing = false }: ProxyHeaderProps) {
+export function ProxyHeader({ endpoint, onClearLogs, onExportHtml, onOpenMocks, onOpenFailures, clearing = false }: ProxyHeaderProps) {
   const theme = useTheme();
 
   const copyUrl = async () => {
@@ -107,6 +109,15 @@ export function ProxyHeader({ endpoint, onClearLogs, onExportHtml, onOpenMocks, 
           sx={{ color: "text.secondary", borderColor: "divider" }}
         >
           Mocks
+        </Button>
+        <Button
+          variant="outlined"
+          size="small"
+          startIcon={<FailureIcon />}
+          onClick={onOpenFailures}
+          sx={{ color: "text.secondary", borderColor: "divider" }}
+        >
+          Failures
         </Button>
         <Button
           variant="outlined"

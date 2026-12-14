@@ -11,6 +11,7 @@ use std::time::Duration;
 use tauri::Manager;
 use uuid::Uuid;
 
+mod failure;
 mod mock;
 mod proxy;
 mod replay;
@@ -58,6 +59,9 @@ pub struct RequestLog {
     pub response_truncated: bool,
     #[serde(default)]
     pub mocked: bool,
+    /// What was simulated for this request, such as added latency or a dropped connection.
+    #[serde(default)]
+    pub simulated: Option<String>,
 }
 
 pub struct AppState {
@@ -65,6 +69,7 @@ pub struct AppState {
     pub logs: RwLock<HashMap<String, Vec<RequestLog>>>,
     pub servers: RwLock<HashMap<String, actix_web::dev::ServerHandle>>,
     pub mocks: RwLock<HashMap<String, Vec<mock::MockRule>>>,
+    pub failures: RwLock<HashMap<String, Vec<failure::FailureRule>>>,
     pub changed: AtomicBool,
 }
 
@@ -75,6 +80,7 @@ impl AppState {
             logs: RwLock::new(HashMap::new()),
             servers: RwLock::new(HashMap::new()),
             mocks: RwLock::new(HashMap::new()),
+            failures: RwLock::new(HashMap::new()),
             changed: AtomicBool::new(false),
         }
     }
@@ -238,6 +244,7 @@ fn delete_endpoint(endpoint_id: String) -> Result<(), String> {
     state.endpoints.write().remove(&endpoint_id);
     state.logs.write().remove(&endpoint_id);
     state.mocks.write().remove(&endpoint_id);
+    state.failures.write().remove(&endpoint_id);
     state.mark_changed();
 
     Ok(())
@@ -276,6 +283,28 @@ fn set_mocks(endpoint_id: String, mocks: Vec<mock::MockRule>) -> Result<(), Stri
     }
     mocks.iter().try_for_each(mock::validate)?;
     state.mocks.write().insert(endpoint_id, mocks);
+    state.mark_changed();
+    Ok(())
+}
+
+#[tauri::command]
+fn get_failures(endpoint_id: String) -> Vec<failure::FailureRule> {
+    get_state()
+        .failures
+        .read()
+        .get(&endpoint_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_failures(endpoint_id: String, failures: Vec<failure::FailureRule>) -> Result<(), String> {
+    let state = get_state();
+    if !state.endpoints.read().contains_key(&endpoint_id) {
+        return Err("This proxy no longer exists".to_string());
+    }
+    failures.iter().try_for_each(failure::validate)?;
+    state.failures.write().insert(endpoint_id, failures);
     state.mark_changed();
     Ok(())
 }
@@ -324,7 +353,9 @@ pub fn run() {
             write_export_file,
             replay_request,
             get_mocks,
-            set_mocks
+            set_mocks,
+            get_failures,
+            set_failures
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

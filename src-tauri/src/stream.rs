@@ -388,6 +388,41 @@ mod tests {
         assert_eq!(logs["test"][0].response_status, 200);
     }
 
+    #[actix_rt::test]
+    #[ignore = "requires a loopback listener; run in CI or a normal developer environment"]
+    async fn drops_the_connection_without_sending_anything() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (port, state) = proxy_to(&upstream).await;
+        state.failures.write().insert(
+            "test".to_string(),
+            vec![crate::failure::FailureRule {
+                id: "f".into(),
+                enabled: true,
+                method: String::new(),
+                path: "/flaky".into(),
+                kind: crate::failure::FailureKind::Drop,
+                latency_ms: 0,
+                status: 503,
+                probability: 100,
+            }],
+        );
+
+        let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        client
+            .write_all(b"GET /flaky HTTP/1.1\r\nhost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let mut received = Vec::new();
+        let _ = actix_rt::time::timeout(Duration::from_secs(5), client.read_to_end(&mut received))
+            .await
+            .expect("the connection stayed open");
+        assert!(received.is_empty(), "{}", String::from_utf8_lossy(&received));
+
+        let logs = state.logs.read();
+        assert_eq!(logs["test"][0].simulated.as_deref(), Some("dropped connection"));
+        assert!(!logs["test"][0].in_progress);
+    }
+
     async fn read_until_closed(socket: &mut TcpStream) {
         let mut rest = Vec::new();
         actix_rt::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut rest))

@@ -7,6 +7,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
+use crate::failure::FailureRule;
 use crate::mock::MockRule;
 use crate::{AppState, ProxyEndpoint, RequestLog};
 
@@ -18,6 +19,8 @@ struct Saved {
     logs: HashMap<String, Vec<RequestLog>>,
     #[serde(default)]
     mocks: HashMap<String, Vec<MockRule>>,
+    #[serde(default)]
+    failures: HashMap<String, Vec<FailureRule>>,
 }
 
 #[derive(Serialize)]
@@ -25,6 +28,7 @@ struct Saving<'a> {
     endpoints: Vec<&'a ProxyEndpoint>,
     logs: HashMap<&'a String, &'a [RequestLog]>,
     mocks: &'a HashMap<String, Vec<MockRule>>,
+    failures: &'a HashMap<String, Vec<FailureRule>>,
 }
 
 fn newest_within_limit(logs: &[RequestLog]) -> &[RequestLog] {
@@ -46,6 +50,7 @@ pub fn save(path: &Path, state: &AppState) -> io::Result<()> {
         let endpoints = state.endpoints.read();
         let logs = state.logs.read();
         let mocks = state.mocks.read();
+        let failures = state.failures.read();
         serde_json::to_vec(&Saving {
             endpoints: endpoints.values().collect(),
             logs: logs
@@ -53,6 +58,7 @@ pub fn save(path: &Path, state: &AppState) -> io::Result<()> {
                 .map(|(id, entries)| (id, newest_within_limit(entries)))
                 .collect(),
             mocks: &mocks,
+            failures: &failures,
         })?
     };
 
@@ -89,6 +95,7 @@ pub fn load(path: &Path, state: &AppState) -> io::Result<()> {
 
     let mut logs = saved.logs;
     let mut mocks = saved.mocks;
+    let mut failures = saved.failures;
     for log in logs.values_mut().flatten() {
         if log.in_progress {
             log.in_progress = false;
@@ -102,6 +109,9 @@ pub fn load(path: &Path, state: &AppState) -> io::Result<()> {
         );
         if let Some(rules) = mocks.remove(&endpoint.id) {
             state.mocks.write().insert(endpoint.id.clone(), rules);
+        }
+        if let Some(rules) = failures.remove(&endpoint.id) {
+            state.failures.write().insert(endpoint.id.clone(), rules);
         }
         state.endpoints.write().insert(endpoint.id.clone(), endpoint);
     }
@@ -157,12 +167,26 @@ mod tests {
                 delay_ms: 5,
             }],
         );
+        state.failures.write().insert(
+            "e".into(),
+            vec![FailureRule {
+                id: "f".into(),
+                enabled: true,
+                method: String::new(),
+                path: "/api/*".into(),
+                kind: crate::failure::FailureKind::Drop,
+                latency_ms: 0,
+                status: 503,
+                probability: 25,
+            }],
+        );
         save(&path, &state).unwrap();
 
         let restored = AppState::new();
         load(&path, &restored).unwrap();
         assert_eq!(restored.endpoints.read()["e"].local_port, 4321);
         assert_eq!(restored.mocks.read()["e"][0].path, "/users/*");
+        assert_eq!(restored.failures.read()["e"][0].probability, 25);
         let logs = restored.logs.read();
         assert!(!logs["e"][0].in_progress);
         assert_eq!(logs["e"][0].request_headers.len(), 1);

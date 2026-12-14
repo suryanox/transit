@@ -1,3 +1,4 @@
+use actix_web::body::BodyStream;
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use reqwest::Client;
@@ -10,6 +11,7 @@ use tauri::AppHandle;
 use url::Url;
 use uuid::Uuid;
 
+use crate::failure::{self, FailureKind};
 use crate::mock::{self, MockRule};
 use crate::stream::{self, Recorder};
 use crate::{AppState, HeaderLog, ProxyEndpoint, RequestLog};
@@ -160,6 +162,57 @@ async fn respond_with_mock(
     response.body(rule.body)
 }
 
+const SIMULATED_ERROR_BODY: &str = "Simulated failure";
+
+fn random_percent() -> u8 {
+    (Uuid::new_v4().as_u128() % 100) as u8
+}
+
+fn respond_with_error(
+    status: u16,
+    mut log: RequestLog,
+    state: &ProxyState,
+    start: Instant,
+) -> HttpResponse {
+    log.simulated = Some(format!("{status} error"));
+    log.response_status = status;
+    record_header(&mut log.response_headers, "x-simulated-failure", b"error");
+    record_header(&mut log.response_headers, "content-type", b"text/plain");
+    let mut recorder = Recorder::new(
+        log,
+        state.app_state.clone(),
+        state.app_handle.clone(),
+        start,
+    );
+    recorder.finish_with(SIMULATED_ERROR_BODY.as_bytes());
+
+    HttpResponse::build(
+        actix_web::http::StatusCode::from_u16(status)
+            .unwrap_or(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR),
+    )
+    .insert_header(("x-simulated-failure", "error"))
+    .content_type("text/plain")
+    .body(SIMULATED_ERROR_BODY)
+}
+
+/// A body that fails before its first byte makes actix close the connection
+/// without sending anything.
+fn drop_connection(mut log: RequestLog, state: &ProxyState, start: Instant) -> HttpResponse {
+    log.simulated = Some("dropped connection".to_string());
+    Recorder::new(
+        log,
+        state.app_state.clone(),
+        state.app_handle.clone(),
+        start,
+    )
+    .finish();
+
+    let body = futures_util::stream::once(async {
+        Err::<web::Bytes, io::Error>(io::Error::other("simulated dropped connection"))
+    });
+    HttpResponse::Ok().body(BodyStream::new(body))
+}
+
 async fn proxy_handler(
     req: HttpRequest,
     payload: web::Payload,
@@ -217,7 +270,29 @@ async fn proxy_handler(
         in_progress: true,
         response_truncated: false,
         mocked: false,
+        simulated: None,
     };
+
+    if !websocket {
+        let failure = state
+            .app_state
+            .failures
+            .read()
+            .get(&state.endpoint.id)
+            .and_then(|rules| {
+                failure::pick(rules, &log.method, req.uri().path(), random_percent).cloned()
+            });
+        if let Some(rule) = failure {
+            match rule.kind {
+                FailureKind::Latency => {
+                    log.simulated = Some(format!("+{} ms latency", rule.latency_ms));
+                    actix_rt::time::sleep(Duration::from_millis(rule.latency_ms)).await;
+                }
+                FailureKind::Error => return respond_with_error(rule.status, log, &state, start),
+                FailureKind::Drop => return drop_connection(log, &state, start),
+            }
+        }
+    }
 
     if !websocket {
         let rule = state.app_state.mocks.read().get(&state.endpoint.id).and_then(|rules| {
@@ -704,6 +779,69 @@ mod tests {
         assert_eq!(aw_test::read_body(response).await, "still encoded");
 
         upstream_handle.stop(false).await;
+    }
+
+    #[actix_rt::test]
+    async fn simulates_latency_and_error_responses() {
+        let failure = |path: &str, kind, latency_ms, status| failure::FailureRule {
+            id: path.into(),
+            enabled: true,
+            method: String::new(),
+            path: path.into(),
+            kind,
+            latency_ms,
+            status,
+            probability: 100,
+        };
+        let app_state = Arc::new(AppState::new());
+        app_state
+            .logs
+            .write()
+            .insert("test-endpoint".to_string(), Vec::new());
+        app_state.failures.write().insert(
+            "test-endpoint".to_string(),
+            vec![
+                failure("/slow", FailureKind::Latency, 40, 503),
+                failure("/broken", FailureKind::Error, 0, 503),
+            ],
+        );
+        let proxy_state = web::Data::new(ProxyState {
+            client: Client::builder().build().unwrap(),
+            endpoint: endpoint("http://127.0.0.1:1".to_string()),
+            app_state: app_state.clone(),
+            app_handle: None,
+        });
+        let app = aw_test::init_service(
+            App::new()
+                .app_data(proxy_state)
+                .default_service(web::route().to(proxy_handler)),
+        )
+        .await;
+
+        let response = aw_test::call_service(
+            &app,
+            aw_test::TestRequest::get().uri("/slow").to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+
+        let response = aw_test::call_service(
+            &app,
+            aw_test::TestRequest::get().uri("/broken").to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers().get("x-simulated-failure").unwrap(), "error");
+        assert_eq!(aw_test::read_body(response).await, "Simulated failure");
+
+        let logs = app_state.logs.read();
+        let slow = &logs["test-endpoint"][0];
+        assert_eq!(slow.simulated.as_deref(), Some("+40 ms latency"));
+        assert!(slow.duration_ms >= 40);
+        let broken = &logs["test-endpoint"][1];
+        assert_eq!(broken.simulated.as_deref(), Some("503 error"));
+        assert_eq!(broken.response_status, 503);
+        assert!(!broken.in_progress);
     }
 
     #[actix_rt::test]

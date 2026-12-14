@@ -24,6 +24,20 @@ export interface RequestLog {
   in_progress: boolean;
   response_truncated: boolean;
   mocked?: boolean;
+  simulated?: string | null;
+}
+
+export type FailureKind = "latency" | "error" | "drop";
+
+export interface FailureRule {
+  id: string;
+  enabled: boolean;
+  method: string;
+  path: string;
+  kind: FailureKind;
+  latency_ms: number;
+  status: number;
+  probability: number;
 }
 
 export interface MockRule {

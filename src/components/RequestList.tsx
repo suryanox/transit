@@ -185,6 +185,11 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
                     {isRedirect && "↳ "}
                     {log.path}
                   </Typography>
+                  {log.simulated && (
+                    <Typography noWrap sx={{ fontSize: "10px", color: "warning.main" }}>
+                      simulated: {log.simulated}
+                    </Typography>
+                  )}
                   {log.mocked && (
                     <Typography noWrap sx={{ fontSize: "10px", color: "info.main" }}>
                       mocked

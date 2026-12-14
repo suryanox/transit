@@ -34,13 +34,16 @@ fn glob_matches(pattern: &str, text: &str) -> bool {
     rest.ends_with(last)
 }
 
+pub fn request_matches(rule_method: &str, rule_path: &str, method: &str, path: &str) -> bool {
+    (rule_method.is_empty() || rule_method.eq_ignore_ascii_case(method))
+        && glob_matches(rule_path, path)
+}
+
 /// The first enabled rule that matches wins.
 pub fn find<'a>(rules: &'a [MockRule], method: &str, path: &str) -> Option<&'a MockRule> {
-    rules.iter().find(|rule| {
-        rule.enabled
-            && (rule.method.is_empty() || rule.method.eq_ignore_ascii_case(method))
-            && glob_matches(&rule.path, path)
-    })
+    rules
+        .iter()
+        .find(|rule| rule.enabled && request_matches(&rule.method, &rule.path, method, path))
 }
 
 pub fn validate(rule: &MockRule) -> Result<(), String> {

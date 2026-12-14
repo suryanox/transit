@@ -203,7 +203,7 @@ export function RequestDetails({ log, localPort, onMock }: RequestDetailsProps) 
                             }}
                         >
                             <Typography variant="body2" fontWeight={500}>
-                                Response{log.mocked ? " (mocked)" : ""}
+                                Response{log.mocked ? " (mocked)" : ""}{log.simulated ? ` (simulated: ${log.simulated})` : ""}
                             </Typography>
                             <Chip
                                 label={log.response_status}

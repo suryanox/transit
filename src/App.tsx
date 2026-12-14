@@ -17,6 +17,7 @@ import { ProxyEndpoint, RequestLog, MockRule } from "./types";
 import { buildLogsHtml } from "./utils/exportHtml";
 import { mockFromLog } from "./utils/mocks";
 import { MocksDialog } from "./components/MocksDialog";
+import { FailuresDialog } from "./components/FailuresDialog";
 import {
   Sidebar,
   RequestList,
@@ -34,6 +35,7 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const [mocks, setMocks] = useState<{ draft: MockRule | null } | null>(null);
+  const [failuresOpen, setFailuresOpen] = useState(false);
   const [confirmation, setConfirmation] = useState<
     { type: "delete"; endpointId: string } | { type: "clear" } | null
   >(null);
@@ -192,6 +194,7 @@ function App() {
               onClearLogs={handleClearLogs}
               onExportHtml={handleExportHtml}
               onOpenMocks={() => setMocks({ draft: null })}
+              onOpenFailures={() => setFailuresOpen(true)}
               clearing={clearing}
             />
 
@@ -219,6 +222,9 @@ function App() {
       </Box>
       {mocks && currentEndpoint && (
         <MocksDialog endpointId={currentEndpoint.id} draft={mocks.draft} onClose={() => setMocks(null)} />
+      )}
+      {failuresOpen && currentEndpoint && (
+        <FailuresDialog endpointId={currentEndpoint.id} onClose={() => setFailuresOpen(false)} />
       )}
       <Snackbar open={Boolean(error)} autoHideDuration={6000} onClose={() => setError(null)}>
         <Alert severity="error" onClose={() => setError(null)} sx={{ width: "100%" }}>
