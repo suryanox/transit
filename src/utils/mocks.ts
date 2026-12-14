@@ -15,7 +15,6 @@ export function blankMock(): MockRule {
     };
 }
 
-/** A mock that answers with the response captured in `log`. */
 export function mockFromLog(log: RequestLog): MockRule {
     const contentType = String(log.response_headers["content-type"] ?? "");
     const isText = /json|text|xml|javascript|html|x-www-form-urlencoded/i.test(contentType);

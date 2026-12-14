@@ -47,7 +47,6 @@ fn record_header(headers: &mut HashMap<String, HeaderLog>, name: &str, value: &[
     };
 }
 
-/// There is no overall timeout, so long downloads and event streams stay open.
 fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -58,7 +57,6 @@ fn upstream_client() -> reqwest::Result<Client> {
     client_builder().build()
 }
 
-/// WebSocket upgrades only work over HTTP/1.1.
 fn websocket_client() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -77,8 +75,6 @@ fn is_websocket(request: &HttpRequest) -> bool {
         .is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
 }
 
-/// Works out what `Location` the client should receive. The second value is set
-/// when the redirect stays on this proxy.
 fn redirect_location(
     base: &Url,
     requested: &Url,
@@ -103,8 +99,6 @@ fn redirect_location(
             };
             Some((header, Some(local)))
         }
-        // Outside the proxied destination. Send an absolute URL so that a relative
-        // `Location` is not resolved against the proxy by mistake.
         _ => Some((resolved.to_string(), None)),
     }
 }
@@ -195,8 +189,6 @@ fn respond_with_error(
     .body(SIMULATED_ERROR_BODY)
 }
 
-/// A body that fails before its first byte makes actix close the connection
-/// without sending anything.
 fn drop_connection(mut log: RequestLog, state: &ProxyState, start: Instant) -> HttpResponse {
     log.simulated = Some("dropped connection".to_string());
     Recorder::new(
@@ -220,7 +212,6 @@ async fn proxy_handler(
 ) -> HttpResponse {
     let start = Instant::now();
     let websocket = is_websocket(&req);
-    // A WebSocket keeps its payload open. Everything else is read up front.
     let (body, client_stream) = if websocket {
         (web::Bytes::new(), Some(payload))
     } else {
@@ -333,7 +324,6 @@ async fn proxy_handler(
         req_builder = req_builder.body(body.clone());
     }
 
-    // Only the wait for response headers is limited, not the body that follows.
     let sent = actix_rt::time::timeout(RESPONSE_HEADER_TIMEOUT, req_builder.send()).await;
     let (response_status, upstream_headers, upstream) = match sent
         .map_err(|_| "Timed out waiting for the response".to_string())
@@ -728,7 +718,6 @@ mod tests {
     #[actix_rt::test]
     #[ignore = "requires a loopback listener; run in CI or a normal developer environment"]
     async fn keeps_content_encoding_only_when_the_body_is_still_encoded() {
-        // "hello" as a zstd frame.
         const ZSTD: &[u8] = b"\x28\xb5\x2f\xfd\x20\x05\x29\x00\x00hello";
         let upstream_listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let upstream_port = upstream_listener.local_addr().unwrap().port();

@@ -7,11 +7,8 @@ const MAX_LATENCY_MS: u64 = 5 * 60 * 1000;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FailureKind {
-    /// Waits, then forwards the request as usual.
     Latency,
-    /// Answers with an error status without contacting the server.
     Error,
-    /// Closes the connection without sending a response.
     Drop,
 }
 
@@ -19,19 +16,14 @@ pub enum FailureKind {
 pub struct FailureRule {
     pub id: String,
     pub enabled: bool,
-    /// Empty matches any method.
     pub method: String,
-    /// Matched against the path without its query. `*` matches any text.
     pub path: String,
     pub kind: FailureKind,
     pub latency_ms: u64,
     pub status: u16,
-    /// Percent of matching requests that are affected, from 1 to 100.
     pub probability: u8,
 }
 
-/// Each matching rule is tried in order, and the first one whose roll succeeds applies.
-/// `roll` gives a number from 0 to 99.
 pub fn pick<'a>(
     rules: &'a [FailureRule],
     method: &str,

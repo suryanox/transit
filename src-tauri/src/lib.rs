@@ -44,7 +44,6 @@ pub struct RequestLog {
     pub path: String,
     pub request_headers: HashMap<String, HeaderLog>,
     pub request_body: Option<String>,
-    /// A binary request body is logged as base64.
     #[serde(default)]
     pub request_body_base64: bool,
     pub query_params: HashMap<String, String>,
@@ -52,14 +51,11 @@ pub struct RequestLog {
     pub response_headers: HashMap<String, HeaderLog>,
     pub response_body: Option<String>,
     pub duration_ms: u64,
-    /// For a redirect that stays on this proxy, the path the client should request next.
     pub redirect_to: Option<String>,
     pub in_progress: bool,
-    /// The logged body is incomplete. The client may still have received all of it.
     pub response_truncated: bool,
     #[serde(default)]
     pub mocked: bool,
-    /// What was simulated for this request, such as added latency or a dropped connection.
     #[serde(default)]
     pub simulated: Option<String>,
 }
@@ -101,7 +97,6 @@ type SharedState = Arc<AppState>;
 use std::sync::OnceLock;
 
 static APP_STATE: OnceLock<SharedState> = OnceLock::new();
-/// Where data is saved. Unset if saved data could not be read.
 static DATA_FILE: OnceLock<PathBuf> = OnceLock::new();
 
 fn get_state() -> SharedState {
@@ -168,8 +163,6 @@ fn create_proxy(app: tauri::AppHandle, destination_url: String) -> Result<ProxyE
         return Err("Destination must use http:// or https:// and include a host".to_string());
     }
 
-    // Bind first so the endpoint is never reported as active for a port that
-    // another process claimed between port selection and server startup.
     let listener =
         TcpListener::bind("127.0.0.1:0").map_err(|e| format!("Could not bind local proxy: {e}"))?;
     let port = listener
@@ -320,7 +313,6 @@ async fn replay_request(
         .get(&endpoint_id)
         .cloned()
         .ok_or("This proxy no longer exists")?;
-    // Without our listener, the port may belong to another program.
     if let Some(error) = endpoint.error {
         return Err(error);
     }

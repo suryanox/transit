@@ -1,6 +1,3 @@
-//! The file holds captured traffic as is, including credentials, so on Unix it
-//! is readable only by the current user.
-
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -65,7 +62,6 @@ pub fn save(path: &Path, state: &AppState) -> io::Result<()> {
     if let Some(directory) = path.parent() {
         fs::create_dir_all(directory)?;
     }
-    // Write beside the target and rename, so a crash cannot leave half a file.
     let temporary = path.with_extension("tmp");
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -77,8 +73,6 @@ pub fn save(path: &Path, state: &AppState) -> io::Result<()> {
     fs::rename(&temporary, path)
 }
 
-/// Fills `state` from disk. A damaged file is set aside rather than overwritten.
-/// An error means the file could not be read, so it must not be written either.
 pub fn load(path: &Path, state: &AppState) -> io::Result<()> {
     let json = match fs::read(path) {
         Ok(json) => json,

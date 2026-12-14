@@ -10,13 +10,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::proxy::body_for_log;
 use crate::{AppState, RequestLog};
 
-/// How much of a response body is kept in the log. The client always gets all of it.
 const CAPTURE_LIMIT: usize = 2 * 1024 * 1024;
 const LIVE_UPDATE_EVERY: Duration = Duration::from_millis(500);
 const MAX_LOGS: usize = 500;
 
-/// Owns one log entry until its response is over. Dropping it (for example when
-/// the client disconnects) also finishes the entry.
 pub struct Recorder {
     log: RequestLog,
     app_state: Arc<AppState>,
@@ -68,8 +65,6 @@ impl Recorder {
             .extend_from_slice(&chunk[..chunk.len().min(room)]);
         self.log.response_truncated |= chunk.len() > room;
 
-        // Small streams update on every event, so a quiet stream never hides its last one.
-        // Larger ones are throttled to limit copying.
         let due =
             self.captured.len() <= 64 * 1024 || self.last_update.elapsed() >= LIVE_UPDATE_EVERY;
         if self.live && due {
@@ -77,13 +72,11 @@ impl Recorder {
         }
     }
 
-    /// Updates the stored entry. Does nothing if the logs were cleared meanwhile.
     fn publish(&mut self) {
         self.last_update = Instant::now();
         self.log.timestamp = chrono::Utc::now().to_rfc3339();
         self.log.duration_ms = self.start.elapsed().as_millis() as u64;
 
-        // Do not turn text into base64 because a character was cut in half.
         let mut end = self.captured.len();
         if let Err(error) = std::str::from_utf8(&self.captured) {
             if error.error_len().is_none() {

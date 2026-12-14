@@ -19,7 +19,6 @@ pub struct ReplayRequest {
     pub body_is_base64: bool,
 }
 
-/// Sends the request to the local proxy, so that it is forwarded and logged like any other.
 pub async fn send(port: u16, request: ReplayRequest) -> Result<(), String> {
     if !request.path.starts_with('/') {
         return Err("Path must start with /".to_string());
@@ -49,7 +48,6 @@ pub async fn send(port: u16, request: ReplayRequest) -> Result<(), String> {
     }
 
     let response = builder.send().await.map_err(|e| e.to_string())?;
-    // Read the rest in the background so that an event stream does not block the caller.
     tokio::spawn(async move {
         let mut body = response.bytes_stream();
         while let Some(Ok(_)) = body.next().await {}

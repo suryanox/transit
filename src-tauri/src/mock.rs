@@ -5,9 +5,7 @@ use serde::{Deserialize, Serialize};
 pub struct MockRule {
     pub id: String,
     pub enabled: bool,
-    /// Empty matches any method.
     pub method: String,
-    /// Matched against the path without its query. `*` matches any text.
     pub path: String,
     pub status: u16,
     pub headers: Vec<(String, String)>,
@@ -39,7 +37,6 @@ pub fn request_matches(rule_method: &str, rule_path: &str, method: &str, path: &
         && glob_matches(rule_path, path)
 }
 
-/// The first enabled rule that matches wins.
 pub fn find<'a>(rules: &'a [MockRule], method: &str, path: &str) -> Option<&'a MockRule> {
     rules
         .iter()
