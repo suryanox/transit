@@ -4,6 +4,7 @@ import { Edit as EditIcon, Replay as ReplayIcon } from "@mui/icons-material";
 import { invoke } from "@tauri-apps/api/core";
 import { RequestLog } from "../types";
 import { parseHeaders } from "../utils/headers";
+import { Field } from "./Field";
 
 const MANAGED_HEADERS = ["host", "content-length", "connection", "transfer-encoding", "upgrade"];
 const monospace = { sx: { fontFamily: '"JetBrains Mono", monospace', fontSize: "12px" } };
@@ -50,18 +51,19 @@ export function ReplayButtons({ log }: { log: RequestLog }) {
     };
 
     const field = (name: keyof ReturnType<typeof toDraft>, label: string, rows?: number) => (
-        <TextField
-            label={label}
-            size="small"
-            fullWidth
-            multiline={rows !== undefined}
-            minRows={rows}
-            maxRows={12}
-            value={draft[name]}
-            disabled={name === "body" && binary}
-            onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
-            slotProps={{ htmlInput: monospace }}
-        />
+        <Field label={label}>
+            <TextField
+                size="small"
+                fullWidth
+                multiline={rows !== undefined}
+                minRows={rows}
+                maxRows={12}
+                value={draft[name]}
+                disabled={name === "body" && binary}
+                onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
+                slotProps={{ htmlInput: monospace }}
+            />
+        </Field>
     );
 
     if (log.response_status === 101) return null;

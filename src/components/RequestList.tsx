@@ -1,18 +1,9 @@
-import {
-  Box,
-  Typography,
-  List,
-  ListItemButton,
-  Chip,
-  TextField,
-  MenuItem,
-  useTheme,
-  alpha,
-} from "@mui/material";
+import { Box, Typography, List, ListItemButton, Chip, TextField, MenuItem } from "@mui/material";
+import { keyframes } from "@mui/material/styles";
 import { Info as InfoIcon, Search as SearchIcon } from "@mui/icons-material";
 import { useMemo, useState } from "react";
 import { RequestLog } from "../types";
-import { methodColors, getStatusColor } from "../utils";
+import { getStatusColor, methodStyle, formatDuration, SLOW_COLOR } from "../utils";
 import { groupRedirects } from "../utils/redirects";
 
 interface RequestListProps {
@@ -21,8 +12,34 @@ interface RequestListProps {
   onSelectLog: (log: RequestLog) => void;
 }
 
+const MONO = '"JetBrains Mono", "SF Mono", monospace';
+const COLUMNS = "36px 52px minmax(0, 1fr) auto";
+const pulse = keyframes`0%, 100% { opacity: 1; } 50% { opacity: 0.3; }`;
+
+function Time({ log }: { log: RequestLog }) {
+  if (log.in_progress) {
+    return (
+      <Box sx={{ display: "flex", alignItems: "center", color: "#4cc38a" }}>
+        <Box
+          component="span"
+          sx={{
+            width: 6,
+            height: 6,
+            mr: 0.75,
+            borderRadius: "50%",
+            bgcolor: "currentColor",
+            animation: `${pulse} 1.4s ease-in-out infinite`,
+            "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+          }}
+        />
+        live
+      </Box>
+    );
+  }
+  return <>{formatDuration(log.duration_ms)}</>;
+}
+
 export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListProps) {
-  const theme = useTheme();
   const [search, setSearch] = useState("");
   const [method, setMethod] = useState("all");
   const [status, setStatus] = useState("all");
@@ -52,11 +69,10 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
   return (
     <Box
       sx={{
-        width: { xs: "100%", md: 340 },
+        width: { xs: "100%", md: 400 },
         minHeight: { xs: 200, md: "auto" },
-        borderRight: { md: 1 },
-        borderBottom: { xs: 1, md: 0 },
-        borderColor: "divider",
+        borderRight: { md: "1px solid #27272a" },
+        borderBottom: { xs: "1px solid #27272a", md: 0 },
         display: "flex",
         flexDirection: "column",
         flexShrink: 0,
@@ -70,24 +86,18 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
           borderBottom: 1,
           borderColor: "divider",
           display: "flex",
-          alignItems: "center",
+          alignItems: "baseline",
           justifyContent: "space-between",
         }}
       >
         <Typography variant="body2" color="text.secondary" fontWeight={500}>
           Requests
         </Typography>
-        <Chip
-          label={rows.length === logs.length ? logs.length : `${rows.length}/${logs.length}`}
-          size="small"
-          sx={{
-            height: 20,
-            fontSize: "11px",
-            bgcolor: alpha(theme.palette.background.default, 0.5),
-          }}
-        />
+        <Typography sx={{ fontFamily: MONO, fontSize: 11, color: "text.disabled" }}>
+          {rows.length === logs.length ? logs.length : `${rows.length} of ${logs.length}`}
+        </Typography>
       </Box>
-      <Box sx={{ px: 1, pt: 1, display: "grid", gap: 0.75 }}>
+      <Box sx={{ px: 1, pt: 1, pb: 1, display: "grid", gap: 0.75 }}>
         <TextField
           size="small"
           fullWidth
@@ -116,10 +126,10 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
           variant={slowOnly ? "filled" : "outlined"}
           color={slowOnly ? "warning" : "default"}
           onClick={() => setSlowOnly((value) => !value)}
-          sx={{ justifySelf: "start", height: 24, fontSize: 11, mb: 0.25 }}
+          sx={{ justifySelf: "start", height: 24, fontSize: 11 }}
         />
       </Box>
-      <Box sx={{ flex: 1, overflow: "auto", p: 1 }}>
+      <Box sx={{ flex: 1, overflow: "auto" }}>
         {logs.length === 0 ? (
           <Box sx={{ p: 4, textAlign: "center" }}>
             <InfoIcon sx={{ fontSize: 32, color: "text.secondary", opacity: 0.4, mb: 2 }} />
@@ -135,102 +145,107 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
             <Typography variant="body2" color="text.secondary">No matching requests</Typography>
           </Box>
         ) : (
-          <List disablePadding>
-            {rows.map(({ log, isRedirect }) => (
-              <ListItemButton
-                key={log.id}
-                selected={selectedLogId === log.id}
-                onClick={() => onSelectLog(log)}
-                sx={{
-                  borderRadius: 1,
-                  mb: 0.5,
-                  py: 1,
-                  px: 1.5,
-                  ...(isRedirect && {
-                    ml: 2,
-                    mt: -0.5,
-                    width: "auto",
-                    borderLeft: 2,
-                    borderColor: "divider",
-                    borderTopLeftRadius: 0,
-                    borderBottomLeftRadius: 0,
-                  }),
-                  "&.Mui-selected": {
-                    bgcolor: alpha(theme.palette.primary.main, 0.1),
-                  },
-                }}
-              >
-                <Chip
-                  label={log.method}
-                  size="small"
-                  sx={{
-                    height: 20,
-                    fontSize: "10px",
-                    fontWeight: 600,
-                    fontFamily: '"JetBrains Mono", monospace',
-                    bgcolor: alpha(methodColors[log.method] || "#999", 0.2),
-                    color: methodColors[log.method] || "#999",
-                    mr: 1,
-                  }}
-                />
-                <Box sx={{ flex: 1, minWidth: 0, mr: 1 }}>
-                  <Typography
-                    noWrap
+          <>
+            <Box
+              sx={{
+                position: "sticky",
+                top: 0,
+                zIndex: 1,
+                display: "grid",
+                gridTemplateColumns: COLUMNS,
+                columnGap: 1,
+                px: 1.5,
+                py: 0.5,
+                bgcolor: "background.paper",
+                borderTop: 1,
+                borderBottom: 1,
+                borderColor: "divider",
+                fontSize: 11,
+                color: "text.disabled",
+              }}
+            >
+              <span>Status</span>
+              <span>Method</span>
+              <span>Path</span>
+              <Box component="span" sx={{ textAlign: "right" }}>Time</Box>
+            </Box>
+            <List disablePadding>
+              {rows.map(({ log, isRedirect }) => {
+                const verb = methodStyle(log.method);
+                const location = log.response_headers.location;
+                const isRedirectResponse = log.response_status >= 300 && log.response_status < 400 && location;
+                return (
+                  <ListItemButton
+                    key={log.id}
+                    selected={selectedLogId === log.id}
+                    onClick={() => onSelectLog(log)}
+                    disableRipple
                     sx={{
-                      fontFamily: '"JetBrains Mono", monospace',
-                      fontSize: "11px",
-                      color: "text.secondary",
+                      display: "grid",
+                      gridTemplateColumns: COLUMNS,
+                      columnGap: 1,
+                      alignItems: "start",
+                      px: 1.5,
+                      py: 0.5,
+                      borderRadius: 0,
+                      fontFamily: MONO,
+                      lineHeight: "18px",
+                      "&:hover": { bgcolor: "rgba(255,255,255,0.035)" },
+                      "&.Mui-selected, &.Mui-selected:hover": {
+                        bgcolor: "rgba(255,255,255,0.07)",
+                        boxShadow: "inset 2px 0 0 #6366f1",
+                      },
                     }}
                   >
-                    {isRedirect && "↳ "}
-                    {log.path}
-                  </Typography>
-                  {log.simulated && (
-                    <Typography noWrap sx={{ fontSize: "10px", color: "warning.main" }}>
-                      simulated: {log.simulated}
-                    </Typography>
-                  )}
-                  {log.mocked && (
-                    <Typography noWrap sx={{ fontSize: "10px", color: "info.main" }}>
-                      mocked
-                    </Typography>
-                  )}
-                  {log.response_status >= 300 && log.response_status < 400 && log.response_headers.location && (
-                    <Typography
-                      noWrap
-                      title={String(log.response_headers.location)}
-                      sx={{ fontSize: "10px", color: "text.disabled" }}
+                    <Box component="span" sx={{ fontSize: 12, fontWeight: 600, color: getStatusColor(log.response_status), fontVariantNumeric: "tabular-nums" }}>
+                      {log.response_status}
+                    </Box>
+                    <Box component="span" sx={{ fontSize: 11, ...verb }}>
+                      {log.method}
+                    </Box>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography noWrap sx={{ fontFamily: MONO, fontSize: 12, lineHeight: "18px", color: "text.primary", pl: isRedirect ? 1.5 : 0 }}>
+                        {isRedirect && <Box component="span" sx={{ color: "text.disabled", mr: 0.5 }}>↳</Box>}
+                        {log.path}
+                      </Typography>
+                      {log.simulated && (
+                        <Typography noWrap sx={{ fontFamily: MONO, fontSize: 11, lineHeight: "16px", color: SLOW_COLOR, pl: isRedirect ? 1.5 : 0 }}>
+                          simulated: {log.simulated}
+                        </Typography>
+                      )}
+                      {log.mocked && (
+                        <Typography noWrap sx={{ fontFamily: MONO, fontSize: 11, lineHeight: "16px", color: "info.main", pl: isRedirect ? 1.5 : 0 }}>
+                          mocked
+                        </Typography>
+                      )}
+                      {isRedirectResponse && (
+                        <Typography
+                          noWrap
+                          title={String(location)}
+                          sx={{ fontFamily: MONO, fontSize: 11, lineHeight: "16px", color: "text.disabled", pl: isRedirect ? 1.5 : 0 }}
+                        >
+                          {log.redirect_to ? "redirects to" : "leaves proxy:"} {log.redirect_to ?? location}
+                        </Typography>
+                      )}
+                    </Box>
+                    <Box
+                      component="span"
+                      sx={{
+                        fontSize: 11,
+                        textAlign: "right",
+                        fontVariantNumeric: "tabular-nums",
+                        color: !log.in_progress && log.duration_ms >= 1000 ? SLOW_COLOR : "text.secondary",
+                        display: "flex",
+                        justifyContent: "flex-end",
+                      }}
                     >
-                      {log.redirect_to ? "redirects to" : "leaves proxy:"} {log.redirect_to ?? log.response_headers.location}
-                    </Typography>
-                  )}
-                </Box>
-                <Chip
-                  label={log.response_status}
-                  size="small"
-                  sx={{
-                    height: 20,
-                    fontSize: "10px",
-                    fontWeight: 600,
-                    fontFamily: '"JetBrains Mono", monospace',
-                    bgcolor: alpha(getStatusColor(log.response_status), 0.2),
-                    color: getStatusColor(log.response_status),
-                    mr: 1,
-                  }}
-                />
-                <Typography
-                  sx={{
-                    fontFamily: '"JetBrains Mono", monospace',
-                    fontSize: "10px",
-                    color: "text.secondary",
-                    flexShrink: 0,
-                  }}
-                >
-                  {log.in_progress ? "live" : `${log.duration_ms}ms`}
-                </Typography>
-              </ListItemButton>
-            ))}
-          </List>
+                      <Time log={log} />
+                    </Box>
+                  </ListItemButton>
+                );
+              })}
+            </List>
+          </>
         )}
       </Box>
     </Box>

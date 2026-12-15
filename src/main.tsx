@@ -75,6 +75,50 @@ const darkTheme = createTheme({
         },
       },
     },
+    MuiDialog: {
+      styleOverrides: {
+        paper: {
+          backgroundImage: "none",
+          backgroundColor: "#131316",
+          border: "1px solid #27272a",
+          borderRadius: 12,
+        },
+      },
+    },
+    MuiMenu: {
+      styleOverrides: {
+        paper: {
+          backgroundImage: "none",
+          backgroundColor: "#131316",
+          border: "1px solid #27272a",
+        },
+      },
+    },
+    MuiDialogTitle: {
+      styleOverrides: {
+        root: {
+          fontSize: 15,
+          fontWeight: 600,
+          padding: "20px 24px 8px",
+        },
+      },
+    },
+    MuiDialogActions: {
+      styleOverrides: {
+        root: {
+          padding: "12px 24px 20px",
+        },
+      },
+    },
+    MuiOutlinedInput: {
+      styleOverrides: {
+        root: {
+          backgroundColor: "rgba(255, 255, 255, 0.03)",
+          "& .MuiOutlinedInput-notchedOutline": { borderColor: "#2e2e33" },
+          "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: "#46464d" },
+        },
+      },
+    },
   },
 });
 

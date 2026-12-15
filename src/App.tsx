@@ -36,6 +36,7 @@ function App() {
   const [clearing, setClearing] = useState(false);
   const [mocks, setMocks] = useState<{ draft: MockRule | null } | null>(null);
   const [failuresOpen, setFailuresOpen] = useState(false);
+  const [ruleCounts, setRuleCounts] = useState({ mocks: 0, failures: 0 });
   const [confirmation, setConfirmation] = useState<
     { type: "delete"; endpointId: string } | { type: "clear" } | null
   >(null);
@@ -57,6 +58,29 @@ function App() {
       setError(`Could not load request logs: ${String(reason)}`);
     }
   }, []);
+
+  const refreshRuleCounts = useCallback(async (endpointId: string | null) => {
+    if (!endpointId) {
+      setRuleCounts({ mocks: 0, failures: 0 });
+      return;
+    }
+    try {
+      const [mockRules, failureRules] = await Promise.all([
+        invoke<{ enabled: boolean }[]>("get_mocks", { endpointId }),
+        invoke<{ enabled: boolean }[]>("get_failures", { endpointId }),
+      ]);
+      setRuleCounts({
+        mocks: mockRules.filter((rule) => rule.enabled).length,
+        failures: failureRules.filter((rule) => rule.enabled).length,
+      });
+    } catch (reason) {
+      setError(`Could not load rules: ${String(reason)}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshRuleCounts(selectedEndpoint);
+  }, [selectedEndpoint, refreshRuleCounts]);
 
   useEffect(() => {
     fetchEndpoints();
@@ -195,6 +219,8 @@ function App() {
               onExportHtml={handleExportHtml}
               onOpenMocks={() => setMocks({ draft: null })}
               onOpenFailures={() => setFailuresOpen(true)}
+              mocksActive={ruleCounts.mocks}
+              failuresActive={ruleCounts.failures}
               clearing={clearing}
             />
 
@@ -221,10 +247,23 @@ function App() {
         )}
       </Box>
       {mocks && currentEndpoint && (
-        <MocksDialog endpointId={currentEndpoint.id} draft={mocks.draft} onClose={() => setMocks(null)} />
+        <MocksDialog
+          endpointId={currentEndpoint.id}
+          draft={mocks.draft}
+          onClose={() => {
+            setMocks(null);
+            refreshRuleCounts(currentEndpoint.id);
+          }}
+        />
       )}
       {failuresOpen && currentEndpoint && (
-        <FailuresDialog endpointId={currentEndpoint.id} onClose={() => setFailuresOpen(false)} />
+        <FailuresDialog
+          endpointId={currentEndpoint.id}
+          onClose={() => {
+            setFailuresOpen(false);
+            refreshRuleCounts(currentEndpoint.id);
+          }}
+        />
       )}
       <Snackbar open={Boolean(error)} autoHideDuration={6000} onClose={() => setError(null)}>
         <Alert severity="error" onClose={() => setError(null)} sx={{ width: "100%" }}>

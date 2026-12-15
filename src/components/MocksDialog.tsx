@@ -18,6 +18,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { MockRule } from "../types";
 import { formatHeaders, parseHeaders } from "../utils/headers";
 import { blankMock } from "../utils/mocks";
+import { Field } from "./Field";
+
+interface FieldExtra {
+    hint?: string;
+    width?: number;
+    grow?: boolean;
+    placeholder?: string;
+    multiline?: boolean;
+    minRows?: number;
+    maxRows?: number;
+}
 
 interface MocksDialogProps {
     endpointId: string;
@@ -94,28 +105,30 @@ export function MocksDialog({ endpointId, draft, onClose }: MocksDialogProps) {
         if (await persist(next)) setForm(null);
     };
 
-    const edit = (name: "method" | "path" | "body", label: string, extra?: object) => (
-        <TextField
-            label={label}
-            size="small"
-            fullWidth
-            value={form?.rule[name] ?? ""}
-            onChange={(event) => form && setForm({ ...form, rule: { ...form.rule, [name]: event.target.value } })}
-            slotProps={{ htmlInput: monospace }}
-            {...extra}
-        />
+    const edit = (name: "method" | "path" | "body", label: string, { hint, width, grow, ...input }: FieldExtra = {}) => (
+        <Field label={label} hint={hint} width={width} grow={grow}>
+            <TextField
+                size="small"
+                fullWidth
+                value={form?.rule[name] ?? ""}
+                onChange={(event) => form && setForm({ ...form, rule: { ...form.rule, [name]: event.target.value } })}
+                slotProps={{ htmlInput: monospace }}
+                {...input}
+            />
+        </Field>
     );
 
-    const text = (name: "headers" | "status" | "delay", label: string, extra?: object) => (
-        <TextField
-            label={label}
-            size="small"
-            fullWidth
-            value={form?.[name] ?? ""}
-            onChange={(event) => form && setForm({ ...form, [name]: event.target.value })}
-            slotProps={{ htmlInput: monospace }}
-            {...extra}
-        />
+    const text = (name: "headers" | "status" | "delay", label: string, { hint, width, grow, ...input }: FieldExtra = {}) => (
+        <Field label={label} hint={hint} width={width} grow={grow}>
+            <TextField
+                size="small"
+                fullWidth
+                value={form?.[name] ?? ""}
+                onChange={(event) => form && setForm({ ...form, [name]: event.target.value })}
+                slotProps={{ htmlInput: monospace }}
+                {...input}
+            />
+        </Field>
     );
 
     return (
@@ -125,8 +138,8 @@ export function MocksDialog({ endpointId, draft, onClose }: MocksDialogProps) {
                 {form ? (
                     <Stack spacing={2} sx={{ pt: 1 }}>
                         <Stack direction="row" spacing={2}>
-                            {edit("method", "Method", { placeholder: "Any", sx: { maxWidth: 160 } })}
-                            {edit("path", "Path", { helperText: "* matches any text, for example /users/*. The query string is ignored." })}
+                            {edit("method", "Method", { placeholder: "Any", width: 160, grow: false })}
+                            {edit("path", "Path", { hint: "* matches any text, for example /users/*. The query string is ignored." })}
                         </Stack>
                         <Stack direction="row" spacing={2}>
                             {text("status", "Status")}

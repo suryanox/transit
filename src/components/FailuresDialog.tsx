@@ -17,6 +17,14 @@ import {
 import { Delete as DeleteIcon, Edit as EditIcon } from "@mui/icons-material";
 import { invoke } from "@tauri-apps/api/core";
 import { FailureKind, FailureRule } from "../types";
+import { Field } from "./Field";
+
+interface FieldExtra {
+    hint?: string;
+    width?: number;
+    grow?: boolean;
+    placeholder?: string;
+}
 
 interface FailuresDialogProps {
     endpointId: string;
@@ -112,16 +120,17 @@ export function FailuresDialog({ endpointId, onClose }: FailuresDialogProps) {
     };
 
     const rule = form?.rule;
-    const field = (label: string, value: string, onChange: (value: string) => void, extra?: object) => (
-        <TextField
-            label={label}
-            size="small"
-            fullWidth
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            slotProps={{ htmlInput: monospace }}
-            {...extra}
-        />
+    const field = (label: string, value: string, onChange: (value: string) => void, { hint, width, grow, ...input }: FieldExtra = {}) => (
+        <Field label={label} hint={hint} width={width} grow={grow}>
+            <TextField
+                size="small"
+                fullWidth
+                value={value}
+                onChange={(event) => onChange(event.target.value)}
+                slotProps={{ htmlInput: monospace }}
+                {...input}
+            />
+        </Field>
     );
 
     return (
@@ -133,15 +142,16 @@ export function FailuresDialog({ endpointId, onClose }: FailuresDialogProps) {
                         <Stack direction="row" spacing={2}>
                             {field("Method", rule.method, (value) => setForm({ ...form, rule: { ...rule, method: value } }), {
                                 placeholder: "Any",
-                                sx: { maxWidth: 160 },
+                                width: 160,
+                                grow: false,
                             })}
                             {field("Path", rule.path, (value) => setForm({ ...form, rule: { ...rule, path: value } }), {
-                                helperText: "* matches any text. The query string is ignored.",
+                                hint: "* matches any text. The query string is ignored.",
                             })}
                         </Stack>
+                        <Field label="What happens">
                         <TextField
                             select
-                            label="What happens"
                             size="small"
                             fullWidth
                             value={rule.kind}
@@ -153,11 +163,12 @@ export function FailuresDialog({ endpointId, onClose }: FailuresDialogProps) {
                                 </MenuItem>
                             ))}
                         </TextField>
+                        </Field>
                         <Stack direction="row" spacing={2}>
                             {rule.kind === "latency" && field("Delay (ms)", form.latency, (value) => setForm({ ...form, latency: value }))}
                             {rule.kind === "error" && field("Status", form.status, (value) => setForm({ ...form, status: value }))}
                             {field("Chance (%)", form.probability, (value) => setForm({ ...form, probability: value }), {
-                                helperText: "Share of matching requests affected.",
+                                hint: "Share of matching requests affected.",
                             })}
                         </Stack>
                     </Stack>

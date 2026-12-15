@@ -1,3 +1,4 @@
+import { ReactNode } from "react";
 import {
   Box,
   Typography,
@@ -25,10 +26,75 @@ interface ProxyHeaderProps {
   onExportHtml: () => void;
   onOpenMocks: () => void;
   onOpenFailures: () => void;
+  mocksActive: number;
+  failuresActive: number;
   clearing?: boolean;
 }
 
-export function ProxyHeader({ endpoint, onClearLogs, onExportHtml, onOpenMocks, onOpenFailures, clearing = false }: ProxyHeaderProps) {
+interface RuleButtonProps {
+  label: string;
+  count: number;
+  tone: "info" | "warning";
+  tooltip: string;
+  icon: ReactNode;
+  onClick: () => void;
+}
+
+function RuleButton({ label, count, tone, tooltip, icon, onClick }: RuleButtonProps) {
+  const theme = useTheme();
+  const color = theme.palette[tone].main;
+  const active = count > 0;
+
+  return (
+    <Tooltip title={active ? tooltip : ""}>
+      <Button
+        variant="outlined"
+        size="small"
+        startIcon={icon}
+        onClick={onClick}
+        sx={
+          active
+            ? {
+                color,
+                borderColor: alpha(color, 0.5),
+                bgcolor: alpha(color, 0.08),
+                "&:hover": { borderColor: color, bgcolor: alpha(color, 0.14) },
+              }
+            : { color: "text.secondary", borderColor: "divider" }
+        }
+      >
+        {label}
+        {active && (
+          <Box
+            component="span"
+            sx={{
+              ml: 0.75,
+              px: 0.75,
+              borderRadius: 10,
+              bgcolor: alpha(color, 0.2),
+              fontFamily: '"JetBrains Mono", monospace',
+              fontSize: 11,
+              lineHeight: "16px",
+            }}
+          >
+            {count}
+          </Box>
+        )}
+      </Button>
+    </Tooltip>
+  );
+}
+
+export function ProxyHeader({
+  endpoint,
+  onClearLogs,
+  onExportHtml,
+  onOpenMocks,
+  onOpenFailures,
+  mocksActive,
+  failuresActive,
+  clearing = false,
+}: ProxyHeaderProps) {
   const theme = useTheme();
 
   const copyUrl = async () => {
@@ -101,24 +167,22 @@ export function ProxyHeader({ endpoint, onClearLogs, onExportHtml, onOpenMocks, 
         </Paper>
       </Stack>
       <Stack direction="row" spacing={1}>
-        <Button
-          variant="outlined"
-          size="small"
-          startIcon={<MockIcon />}
+        <RuleButton
+          label="Mocks"
+          count={mocksActive}
+          tone="info"
+          tooltip={`${mocksActive} mock${mocksActive === 1 ? " is" : "s are"} answering requests`}
+          icon={<MockIcon />}
           onClick={onOpenMocks}
-          sx={{ color: "text.secondary", borderColor: "divider" }}
-        >
-          Mocks
-        </Button>
-        <Button
-          variant="outlined"
-          size="small"
-          startIcon={<FailureIcon />}
+        />
+        <RuleButton
+          label="Failures"
+          count={failuresActive}
+          tone="warning"
+          tooltip={`${failuresActive} failure rule${failuresActive === 1 ? " is" : "s are"} changing traffic`}
+          icon={<FailureIcon />}
           onClick={onOpenFailures}
-          sx={{ color: "text.secondary", borderColor: "divider" }}
-        >
-          Failures
-        </Button>
+        />
         <Button
           variant="outlined"
           size="small"
