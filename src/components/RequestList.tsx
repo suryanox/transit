@@ -71,8 +71,8 @@ export function RequestList({ logs, selectedLogId, onSelectLog }: RequestListPro
       sx={{
         width: { xs: "100%", md: 400 },
         minHeight: { xs: 200, md: "auto" },
-        borderRight: { md: "1px solid #27272a" },
-        borderBottom: { xs: "1px solid #27272a", md: 0 },
+        borderRight: { md: 1 },
+        borderBottom: { xs: 1, md: 0 },
         display: "flex",
         flexDirection: "column",
         flexShrink: 0,

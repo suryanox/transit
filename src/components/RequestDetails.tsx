@@ -48,7 +48,7 @@ function Section({ title, count, copy, children }: { title: string; count?: numb
 
 function PairTable({ pairs }: { pairs: [string, string][] }) {
     return (
-        <Box sx={{ border: 1, borderColor: "divider", borderRadius: 2, overflow: "hidden", bgcolor: "#0c0c0f" }}>
+        <Box sx={{ border: 1, borderColor: "divider", borderRadius: 2, overflow: "hidden", bgcolor: "background.default" }}>
             {pairs.map(([name, value], index) => (
                 <Box
                     key={index}

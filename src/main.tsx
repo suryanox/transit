@@ -1,11 +1,19 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { ThemeProvider, createTheme, CssBaseline } from "@mui/material";
+import { useMemo, useState } from "react";
 import App from "./App";
 
-const darkTheme = createTheme({
+type ThemeMode = "light" | "dark";
+
+const getInitialMode = (): ThemeMode => {
+  if (typeof window === "undefined") return "light";
+  return window.localStorage.getItem("transit-theme") === "dark" ? "dark" : "light";
+};
+
+const makeTheme = (mode: ThemeMode) => createTheme({
   palette: {
-    mode: "dark",
+    mode,
     primary: {
       main: "#6366f1",
     },
@@ -13,23 +21,23 @@ const darkTheme = createTheme({
       main: "#a855f7",
     },
     background: {
-      default: "#09090b",
-      paper: "#0f0f12",
+      default: mode === "dark" ? "#09090b" : "#f6f7fb",
+      paper: mode === "dark" ? "#0f0f12" : "#ffffff",
     },
     success: {
-      main: "#22c55e",
+      main: mode === "dark" ? "#22c55e" : "#16834b",
     },
     warning: {
-      main: "#f59e0b",
+      main: mode === "dark" ? "#f59e0b" : "#b26a00",
     },
     error: {
-      main: "#ef4444",
+      main: mode === "dark" ? "#ef4444" : "#c4364a",
     },
     text: {
-      primary: "#fafafa",
-      secondary: "#a1a1aa",
+      primary: mode === "dark" ? "#fafafa" : "#172033",
+      secondary: mode === "dark" ? "#a1a1aa" : "#687386",
     },
-    divider: "#27272a",
+    divider: mode === "dark" ? "#27272a" : "#e3e8ef",
   },
   typography: {
     fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
@@ -43,7 +51,7 @@ const darkTheme = createTheme({
       styleOverrides: {
         body: {
           scrollbarWidth: "thin",
-          scrollbarColor: "#27272a transparent",
+          scrollbarColor: mode === "dark" ? "#27272a transparent" : "#cbd2df transparent",
           "&::-webkit-scrollbar": {
             width: "6px",
             height: "6px",
@@ -52,11 +60,11 @@ const darkTheme = createTheme({
             background: "transparent",
           },
           "&::-webkit-scrollbar-thumb": {
-            background: "#27272a",
+            background: mode === "dark" ? "#27272a" : "#cbd2df",
             borderRadius: "3px",
           },
           "&::-webkit-scrollbar-thumb:hover": {
-            background: "#52525b",
+            background: mode === "dark" ? "#52525b" : "#9aa5b5",
           },
         },
       },
@@ -79,8 +87,8 @@ const darkTheme = createTheme({
       styleOverrides: {
         paper: {
           backgroundImage: "none",
-          backgroundColor: "#131316",
-          border: "1px solid #27272a",
+          backgroundColor: mode === "dark" ? "#131316" : "#ffffff",
+          border: `1px solid ${mode === "dark" ? "#27272a" : "#e3e8ef"}`,
           borderRadius: 12,
         },
       },
@@ -89,8 +97,8 @@ const darkTheme = createTheme({
       styleOverrides: {
         paper: {
           backgroundImage: "none",
-          backgroundColor: "#131316",
-          border: "1px solid #27272a",
+          backgroundColor: mode === "dark" ? "#131316" : "#ffffff",
+          border: `1px solid ${mode === "dark" ? "#27272a" : "#e3e8ef"}`,
         },
       },
     },
@@ -113,20 +121,34 @@ const darkTheme = createTheme({
     MuiOutlinedInput: {
       styleOverrides: {
         root: {
-          backgroundColor: "rgba(255, 255, 255, 0.03)",
-          "& .MuiOutlinedInput-notchedOutline": { borderColor: "#2e2e33" },
-          "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: "#46464d" },
+          backgroundColor: mode === "dark" ? "rgba(255, 255, 255, 0.03)" : "#ffffff",
+          "& .MuiOutlinedInput-notchedOutline": { borderColor: mode === "dark" ? "#2e2e33" : "#cbd2df" },
+          "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: mode === "dark" ? "#46464d" : "#8d99aa" },
         },
       },
     },
   },
 });
 
+function Root() {
+  const [mode, setMode] = useState<ThemeMode>(getInitialMode);
+  const theme = useMemo(() => makeTheme(mode), [mode]);
+  const toggleMode = () => {
+    const next = mode === "light" ? "dark" : "light";
+    setMode(next);
+    window.localStorage.setItem("transit-theme", next);
+  };
+
+  return (
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      <App themeMode={mode} onToggleTheme={toggleMode} />
+    </ThemeProvider>
+  );
+}
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <ThemeProvider theme={darkTheme}>
-      <CssBaseline />
-      <App />
-    </ThemeProvider>
+    <Root />
   </React.StrictMode>
 );

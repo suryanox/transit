@@ -27,7 +27,12 @@ import {
   NoRequestSelected,
 } from "./components";
 
-function App() {
+interface AppProps {
+  themeMode: "light" | "dark";
+  onToggleTheme: () => void;
+}
+
+function App({ themeMode, onToggleTheme }: AppProps) {
   const [endpoints, setEndpoints] = useState<ProxyEndpoint[]>([]);
   const [selectedEndpoint, setSelectedEndpoint] = useState<string | null>(null);
   const [selectedLog, setSelectedLog] = useState<RequestLog | null>(null);
@@ -208,6 +213,8 @@ function App() {
         onSelectEndpoint={handleSelectEndpoint}
         onCreateProxy={handleCreateProxy}
         onDeleteEndpoint={handleDeleteEndpoint}
+        themeMode={themeMode}
+        onToggleTheme={onToggleTheme}
       />
 
       <Box sx={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>

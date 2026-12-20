@@ -14,6 +14,8 @@ import {
     Add as AddIcon,
     Close as CloseIcon,
     Timeline as TimelineIcon,
+    LightMode as LightModeIcon,
+    DarkMode as DarkModeIcon,
 } from "@mui/icons-material";
 import { ProxyEndpoint } from "../types";
 
@@ -23,6 +25,8 @@ interface SidebarProps {
     onSelectEndpoint: (id: string) => void;
     onCreateProxy: (url: string) => Promise<void>;
     onDeleteEndpoint: (id: string) => void;
+    themeMode: "light" | "dark";
+    onToggleTheme: () => void;
 }
 
 export function Sidebar({
@@ -31,6 +35,8 @@ export function Sidebar({
                             onSelectEndpoint,
                             onCreateProxy,
                             onDeleteEndpoint,
+                            themeMode,
+                            onToggleTheme,
                         }: SidebarProps) {
     const theme = useTheme();
 
@@ -90,6 +96,14 @@ export function Sidebar({
                     >
                         Transit
                     </Typography>
+                    <IconButton
+                        size="small"
+                        onClick={onToggleTheme}
+                        aria-label={`Switch to ${themeMode === "light" ? "dark" : "light"} mode`}
+                        sx={{ ml: "auto", color: "text.secondary" }}
+                    >
+                        {themeMode === "light" ? <DarkModeIcon fontSize="small" /> : <LightModeIcon fontSize="small" />}
+                    </IconButton>
                 </Stack>
             </Box>
 
